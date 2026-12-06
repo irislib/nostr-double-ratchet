@@ -79,7 +79,7 @@ class BuildInputsTests(unittest.TestCase):
             ("publish-npm.yml", "NPM_CONFIG_REGISTRY:", "NODE_AUTH_TOKEN: token\n      NPM_CONFIG_REGISTRY:"),
             ("publish-npm.yml", "--ignore-scripts --provenance", "--ignore-scripts"),
             ("publish-npm.yml", "registry.npmjs.org", "example.invalid"),
-            ("publish-npm.yml", "event=push&head_sha=$GITHUB_SHA&status=success", "status=success"),
+            ("publish-npm.yml", "event=workflow_dispatch&head_sha=$GITHUB_SHA&status=success", "status=success"),
         ]
         for workflow, old, new in cases:
             with self.subTest(workflow=workflow, mutation=old):

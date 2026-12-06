@@ -80,7 +80,7 @@ def check_workflow(pins, workflows=None):
     assert "environment: npm" in publisher and "id-token: write" in publisher
     assert "NPM_CONFIG_REGISTRY: https://registry.npmjs.org" in publisher
     assert "NODE_AUTH_TOKEN" not in publisher and "NPM_TOKEN" not in publisher
-    assert "event=push&head_sha=$GITHUB_SHA&status=success" in publisher
+    assert "event=workflow_dispatch&head_sha=$GITHUB_SHA&status=success" in publisher
     assert 'npm publish "$NPM_TARBALL" --ignore-scripts --provenance --access public --tag latest' in publisher
     assert "npm pack" not in publisher and "pnpm build" not in publisher
     assert publisher.index("uses: actions/checkout@") < publisher.index("uses: actions/download-artifact@")
