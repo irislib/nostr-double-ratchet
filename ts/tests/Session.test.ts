@@ -178,6 +178,22 @@ describe("Session", () => {
       .toBe("Still connected")
   })
 
+  it("keeps delayed delivery working across turns without a separate conversation-key cache", () => {
+    const { alice, bob } = createPair()
+    deliver(bob, sendText(alice, "Initialize").event)
+    const delayed = sendText(alice, "Delayed").event
+
+    for (let turn = 0; turn < 3; turn++) {
+      deliver(alice, sendText(bob, `Reply ${turn}`).event)
+      deliver(bob, sendText(alice, `New chain ${turn}`).event)
+    }
+
+    expect(Object.prototype.hasOwnProperty.call(alice, "conversationKeyCache")).toBe(false)
+    expect(Object.prototype.hasOwnProperty.call(bob, "conversationKeyCache")).toBe(false)
+    expect(deliver(bob, delayed).content).toBe("Delayed")
+    expect(bob.receiveEvent(delayed)).toBeUndefined()
+  })
+
   it("maintains conversation state through serialization", async () => {
     const { alice, bob } = createPair()
 

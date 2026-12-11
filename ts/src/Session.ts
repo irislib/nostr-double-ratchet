@@ -16,12 +16,6 @@ import { METADATA_PRIVACY_VERSION, METADATA_PRIVACY_TAG, hasMetadataPrivacyVersi
 const MAX_SKIP = 1000;
 const EXPECTED_RUMOR_KEYS = new Set(["content", "created_at", "id", "kind", "pubkey", "tags"]);
 
-function sameBytes32(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== 32 || b.length !== 32) return false;
-  for (let i = 0; i < 32; i++) if (a[i] !== b[i]) return false;
-  return true;
-}
-
 function parseInnerRumor(text: string): Rumor {
   const parsed: unknown = JSON.parse(text)
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
@@ -56,29 +50,11 @@ function parseInnerRumor(text: string): Rumor {
 export class Session {
   private internalSubscriptions = new Map<number, EventCallback>();
   private currentInternalSubscriptionId = 0;
-  private conversationKeyCache = new Map<string, { priv: Uint8Array; key: Uint8Array }>();
   public name: string;
 
   // 1. CHANNEL PUBLIC INTERFACE
   constructor(public state: SessionState) {
     this.name = Math.random().toString(36).substring(2, 6);
-  }
-
-  private getConversationKey(ourPrivateKey: Uint8Array, theirPublicKey: string): Uint8Array {
-    const cached = this.conversationKeyCache.get(theirPublicKey);
-    if (cached && sameBytes32(cached.priv, ourPrivateKey)) {
-      return cached.key;
-    }
-    const key = nip44.getConversationKey(ourPrivateKey, theirPublicKey);
-    if (this.conversationKeyCache.size >= 6) {
-      const oldest = this.conversationKeyCache.keys().next().value;
-      if (oldest !== undefined) this.conversationKeyCache.delete(oldest);
-    }
-    this.conversationKeyCache.set(theirPublicKey, {
-      priv: new Uint8Array(ourPrivateKey),
-      key,
-    });
-    return key;
   }
 
   /**
@@ -193,7 +169,7 @@ export class Session {
 
     const [header, encryptedData] = this.ratchetEncrypt(JSON.stringify(rumor));
     
-    const sharedSecret = this.getConversationKey(this.state.ourCurrentNostrKey.privateKey, this.state.theirNextNostrPublicKey);
+    const sharedSecret = nip44.getConversationKey(this.state.ourCurrentNostrKey.privateKey, this.state.theirNextNostrPublicKey);
     const encryptedHeader = nip44.encrypt(JSON.stringify(header), sharedSecret);
     
     const nostrEvent = finalizeEvent({
@@ -225,6 +201,8 @@ export class Session {
   }
 
   // 2. RATCHET FUNCTIONS
+  // Derive conversation keys on demand. Only the skipped-key state should
+  // keep past header keys for delayed messages.
   private ratchetEncrypt(plaintext: string): [Header, string] {
     const [newSendingChainKey, messageKey] = kdf(this.state.sendingChainKey!, new Uint8Array([1]), 2);
     this.state.sendingChainKey = newSendingChainKey;
@@ -254,7 +232,7 @@ export class Session {
     this.state.sendingChainMessageNumber = 0;
     this.state.receivingChainMessageNumber = 0;
 
-    const conversationKey1 = this.getConversationKey(this.state.ourNextNostrKey.privateKey, this.state.theirNextNostrPublicKey!);
+    const conversationKey1 = nip44.getConversationKey(this.state.ourNextNostrKey.privateKey, this.state.theirNextNostrPublicKey!);
     const [theirRootKey, receivingChainKey] = kdf(this.state.rootKey, conversationKey1, 2);
 
     this.state.receivingChainKey = receivingChainKey;
@@ -266,7 +244,7 @@ export class Session {
       privateKey: ourNextSecretKey
     };
 
-    const conversationKey2 = this.getConversationKey(this.state.ourNextNostrKey.privateKey, this.state.theirNextNostrPublicKey!);
+    const conversationKey2 = nip44.getConversationKey(this.state.ourNextNostrKey.privateKey, this.state.theirNextNostrPublicKey!);
     const [rootKey, sendingChainKey] = kdf(theirRootKey, conversationKey2, 2);
     this.state.rootKey = rootKey;
     this.state.sendingChainKey = sendingChainKey;
@@ -288,12 +266,12 @@ export class Session {
       
       // Store header keys
       if (this.state.ourCurrentNostrKey) {
-        const currentSecret = this.getConversationKey(this.state.ourCurrentNostrKey.privateKey, nostrSender);
+        const currentSecret = nip44.getConversationKey(this.state.ourCurrentNostrKey.privateKey, nostrSender);
         if (!this.state.skippedKeys[nostrSender].headerKeys.includes(currentSecret)) {
           this.state.skippedKeys[nostrSender].headerKeys.push(currentSecret);
         }
       }
-      const nextSecret = this.getConversationKey(this.state.ourNextNostrKey.privateKey, nostrSender);
+      const nextSecret = nip44.getConversationKey(this.state.ourNextNostrKey.privateKey, nostrSender);
       if (!this.state.skippedKeys[nostrSender].headerKeys.includes(nextSecret)) {
         this.state.skippedKeys[nostrSender].headerKeys.push(nextSecret);
       }
@@ -360,7 +338,7 @@ export class Session {
     }
 
     for (const [keyPair, shouldRatchet] of candidates) {
-      const secret = this.getConversationKey(keyPair.privateKey, event.pubkey);
+      const secret = nip44.getConversationKey(keyPair.privateKey, event.pubkey);
       const header = this.tryDecryptHeaderKey(encryptedHeader, secret);
       if (header) return [header, shouldRatchet, false];
     }
