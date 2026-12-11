@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## TypeScript 0.0.191 - 2026-12-11
+
+- Remove the `Session` in-memory `conversationKeyCache` introduced in `0.0.190` so rotated ratchet private keys and derived conversation keys are derived on demand and not retained outside `skippedKeys`.
+
 ## Rust 0.0.182 / TypeScript 0.0.190 - 2026-12-11
 
 - Optimize Rust and TypeScript ratchet and sender-key hot paths without changing wire formats or metadata privacy: single-HMAC dual KDF expansion, zero-allocation NIP-44 MAC prefilters (`Nip44Trial` / `HmacSha256Scratch`), turn-aware key order, deferred state cloning, direct `SenderKeyState.clone()`, and bounded conversation-key caching in TypeScript.
