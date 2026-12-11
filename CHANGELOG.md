@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## Rust 0.0.182 / TypeScript 0.0.190 - 2026-12-11
+
+- Optimize Rust and TypeScript ratchet and sender-key hot paths without changing wire formats or metadata privacy: single-HMAC dual KDF expansion, zero-allocation NIP-44 MAC prefilters (`Nip44Trial` / `HmacSha256Scratch`), turn-aware key order, deferred state cloning, direct `SenderKeyState.clone()`, and bounded conversation-key caching in TypeScript.
+- Reduce redundant multi-device Rust delivery traffic by stopping inactive-session sibling duplication once the active session is proven bidirectional, recording local roster sync after self-authored metadata edits, and targeting only newly added local or remote devices when distributing an unchanged sender key.
+
 ## TypeScript 0.0.188 - 2026-11-26
 
 - Target group sender-key repair responses to the authenticated requesting device when authorized by its owner's roster instead of broadcasting to every device of that owner.
