@@ -95,13 +95,14 @@ impl BlindDecryptCursor {
     ) -> Result<BlindDecryptStep> {
         // The salt is fixed. Reuse its empty extraction context only within
         // this call; each chain key still gets its own extract and two expands.
+        let trial = Nip44Trial::new(ciphertext);
         let mut extract = None;
         while *remaining > 0 {
             if self.searching_skipped {
                 if let Some(&(number, key)) = self.skipped_message_keys.get(self.next_skipped) {
                     *remaining -= 1;
                     self.next_skipped += 1;
-                    if let Ok(plaintext) = decrypt_with_message_key(&key, ciphertext) {
+                    if let Some(plaintext) = trial.try_decrypt(&key) {
                         return Ok(BlindDecryptStep::Complete(SenderKeyBlindDecryptPlan {
                             key_id: self.key_id,
                             next_state: self.planned_state(Some(number)),
@@ -125,7 +126,7 @@ impl BlindDecryptCursor {
             self.iteration = number.checked_add(1).ok_or_else(|| {
                 crate::Error::Decryption("sender-key iteration overflow".to_string())
             })?;
-            if let Ok(plaintext) = decrypt_with_message_key(&message_key, ciphertext) {
+            if let Some(plaintext) = trial.try_decrypt(&message_key) {
                 self.prune_skipped();
                 return Ok(BlindDecryptStep::Complete(SenderKeyBlindDecryptPlan {
                     next_state: self.planned_state(None),

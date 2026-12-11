@@ -586,6 +586,7 @@ where
             )?,
             local_sibling: self.local_sibling_sync(session_manager, ctx, &next)?,
         };
+        self.remember_local_roster_sync(&next, session_manager.local_device_pubkey())?;
         self.groups.insert(current.group_id.clone(), next);
         Ok(prepared)
     }
@@ -799,31 +800,14 @@ where
         R: RngCore + CryptoRng,
     {
         let additions = validate_unique_owners(&admins, "admins")?;
-        let current = self.group_record(group_id)?.clone();
-        let mut next = current.clone();
-        next.apply_add_admins(
-            self.local_owner_pubkey,
-            &additions,
-            current.revision,
-            current.revision + 1,
-            ctx.now,
-        )?;
-
-        let payload = next.metadata_payload();
-
-        let prepared = GroupPreparedSend {
-            group_id: current.group_id.clone(),
-            remote: self.fanout_payload(
-                session_manager,
-                ctx,
-                &current.group_id,
-                next.remote_members(self.local_owner_pubkey),
-                &payload,
-            )?,
-            local_sibling: self.local_sibling_sync(session_manager, ctx, &next)?,
-        };
-        self.groups.insert(current.group_id.clone(), next);
-        Ok(prepared)
+        self.update_metadata_with(
+            session_manager,
+            ctx,
+            group_id,
+            |next, actor, base, new_rev, now| {
+                next.apply_add_admins(actor, &additions, base, new_rev, now)
+            },
+        )
     }
 
     pub fn remove_admins<R>(
@@ -837,30 +821,13 @@ where
         R: RngCore + CryptoRng,
     {
         let removals = validate_unique_owners(&admins, "admins")?;
-        let current = self.group_record(group_id)?.clone();
-        let mut next = current.clone();
-        next.apply_remove_admins(
-            self.local_owner_pubkey,
-            &removals,
-            current.revision,
-            current.revision + 1,
-            ctx.now,
-        )?;
-
-        let payload = next.metadata_payload();
-
-        let prepared = GroupPreparedSend {
-            group_id: current.group_id.clone(),
-            remote: self.fanout_payload(
-                session_manager,
-                ctx,
-                &current.group_id,
-                next.remote_members(self.local_owner_pubkey),
-                &payload,
-            )?,
-            local_sibling: self.local_sibling_sync(session_manager, ctx, &next)?,
-        };
-        self.groups.insert(current.group_id.clone(), next);
-        Ok(prepared)
+        self.update_metadata_with(
+            session_manager,
+            ctx,
+            group_id,
+            |next, actor, base, new_rev, now| {
+                next.apply_remove_admins(actor, &removals, base, new_rev, now)
+            },
+        )
     }
 }

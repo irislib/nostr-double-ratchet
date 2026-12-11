@@ -235,9 +235,10 @@ export abstract class GroupState {
     senderEventPubkey: string,
     keyId: number | undefined,
     outer: VerifiedEvent,
+    messageNumber?: number,
   ): Promise<void> {
-    const parsed = this.oneToMany.parseOuterEvent(outer);
-    await this.pendingOuter.enqueue(senderEventPubkey, keyId, outer, parsed.messageNumber);
+    const number = messageNumber ?? this.oneToMany.parseOuterEvent(outer).messageNumber;
+    await this.pendingOuter.enqueue(senderEventPubkey, keyId, outer, number);
   }
 
   protected async drainPending(

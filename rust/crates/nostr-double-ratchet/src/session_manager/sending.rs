@@ -162,11 +162,16 @@ impl SessionManager {
             if active_session.can_send() {
                 let plan = active_session.plan_send(payload, ctx.now)?;
                 let envelope = active_session.apply_send(plan).envelope;
+                let proven_bidirectional = !is_one_way_bootstrap_session(active_session);
                 deliveries.push(Delivery {
                     owner_pubkey,
                     device_pubkey,
                     envelope,
                 });
+                if proven_bidirectional {
+                    record.last_activity = Some(ctx.now);
+                    return Ok(deliveries);
+                }
             }
         }
 

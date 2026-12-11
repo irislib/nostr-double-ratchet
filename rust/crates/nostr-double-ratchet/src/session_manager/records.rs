@@ -84,12 +84,11 @@ impl UserRecord {
         }
     }
 
-    pub(super) fn authorized_non_stale_devices(&self) -> Vec<DevicePubkey> {
+    pub(super) fn authorized_non_stale_devices(&self) -> impl Iterator<Item = DevicePubkey> + '_ {
         self.devices
             .values()
             .filter(|record| record.authorized && !record.is_stale)
             .map(|record| record.device_pubkey)
-            .collect()
     }
 }
 

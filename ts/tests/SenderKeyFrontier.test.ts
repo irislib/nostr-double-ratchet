@@ -49,11 +49,12 @@ describe("SenderKeyState current-position frontier", () => {
     const decrypt = vi.spyOn(nip44.v2, "decrypt");
 
     expect(receiver.planDecryptFrontier(forged)).toBeNull();
-    expect(decrypt).toHaveBeenCalledTimes(1);
+    expect(decrypt).not.toHaveBeenCalled();
     expect(serialize).not.toHaveBeenCalled();
     serialize.mockRestore();
     expect(receiver.toJSON()).toEqual(before);
     expect(receiver.planDecryptFrontier(message.ciphertext)?.plaintext).toBe("fresh");
+    expect(decrypt).toHaveBeenCalledTimes(1);
   });
 
   it("leaves a later position and skipped-message recovery to the existing fallback", () => {
@@ -66,7 +67,7 @@ describe("SenderKeyState current-position frontier", () => {
     const decrypt = vi.spyOn(nip44.v2, "decrypt");
 
     expect(receiver.planDecryptFrontier(ahead.ciphertext)).toBeNull();
-    expect(decrypt).toHaveBeenCalledTimes(1);
+    expect(decrypt).not.toHaveBeenCalled();
     expect(receiver.toJSON()).toEqual(before);
     expect(receiver.decryptBlindFromBytes(ahead.ciphertext).plaintext).toBe("ahead");
     const withSkipped = receiver.toJSON();

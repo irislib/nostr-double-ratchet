@@ -46,4 +46,19 @@ describe("OneToManyChannel", () => {
     const plaintext = parsed.decrypt(receiverState);
     expect(plaintext).toBe(JSON.stringify({ kind: 14, content: "hello" }));
   });
+
+  it("refreshes cover header conversation key when sender secret changes or mutates in place", () => {
+    const sk = hexToBytes("22".repeat(32));
+    const channel = OneToManyChannel.default();
+    const state = new SenderKeyState(1, new Uint8Array(32).fill(3), 0);
+    const first = channel.encryptToOuterEvent(sk, state, "one", 1_700_000_000);
+    expect(verifyEvent(first)).toBe(true);
+
+    // Mutate secret key bytes in place: cache must compare bytes, not reference.
+    sk[0] ^= 0xff;
+    const second = channel.encryptToOuterEvent(sk, state, "two", 1_700_000_001);
+    expect(verifyEvent(second)).toBe(true);
+    expect(second.pubkey).toBe(getPublicKey(sk));
+    expect(second.pubkey).not.toBe(first.pubkey);
+  });
 });

@@ -319,14 +319,29 @@ where
     where
         R: RngCore + CryptoRng,
     {
-        if !session_manager.has_authorized_local_siblings() {
+        self.local_sibling_sync_devices(session_manager, ctx, record, None)
+    }
+
+    pub(super) fn local_sibling_sync_devices<R>(
+        &mut self,
+        session_manager: &mut SessionManager,
+        ctx: &mut ProtocolContext<'_, R>,
+        record: &GroupRecord,
+        devices: Option<Vec<DevicePubkey>>,
+    ) -> Result<GroupPreparedPublish>
+    where
+        R: RngCore + CryptoRng,
+    {
+        if devices.as_ref().is_some_and(Vec::is_empty)
+            || !session_manager.has_authorized_local_siblings()
+        {
             return Ok(GroupPreparedPublish::empty());
         }
         let payload = self.payload_codec.encode_pairwise_command(
             encode_context(session_manager, ctx),
             &record.metadata_payload(),
         )?;
-        self.local_sibling_payload_bytes(session_manager, ctx, payload)
+        self.local_sibling_payload_bytes_for(session_manager, ctx, devices, payload)
     }
 
     pub(super) fn local_sibling_payload<R>(
@@ -339,33 +354,53 @@ where
     where
         R: RngCore + CryptoRng,
     {
-        if !session_manager.has_authorized_local_siblings() {
-            return Ok(GroupPreparedPublish::empty());
-        }
-        self.local_sibling_payload_bytes(
-            session_manager,
-            ctx,
-            self.payload_codec
-                .encode_pairwise_command(encode_context(session_manager, ctx), payload)?,
-        )
+        self.local_sibling_payload_for(session_manager, ctx, None, payload)
     }
 
-    pub(super) fn local_sibling_payload_bytes<R>(
+    pub(super) fn local_sibling_payload_for<R>(
         &mut self,
         session_manager: &mut SessionManager,
         ctx: &mut ProtocolContext<'_, R>,
+        devices: Option<Vec<DevicePubkey>>,
+        payload: &GroupPairwiseCommand,
+    ) -> Result<GroupPreparedPublish>
+    where
+        R: RngCore + CryptoRng,
+    {
+        if devices.as_ref().is_some_and(Vec::is_empty)
+            || !session_manager.has_authorized_local_siblings()
+        {
+            return Ok(GroupPreparedPublish::empty());
+        }
+        let bytes = self
+            .payload_codec
+            .encode_pairwise_command(encode_context(session_manager, ctx), payload)?;
+        self.local_sibling_payload_bytes_for(session_manager, ctx, devices, bytes)
+    }
+
+    pub(super) fn local_sibling_payload_bytes_for<R>(
+        &mut self,
+        session_manager: &mut SessionManager,
+        ctx: &mut ProtocolContext<'_, R>,
+        devices: Option<Vec<DevicePubkey>>,
         payload: Vec<u8>,
     ) -> Result<GroupPreparedPublish>
     where
         R: RngCore + CryptoRng,
     {
-        let prepared = session_manager
-            .prepare_local_sibling_send_reusing_all_sessions(ctx, payload.clone())?;
-        let pending_fanouts = if prepared.relay_gaps.is_empty() {
-            Vec::new()
-        } else {
-            vec![GroupPendingFanout::LocalSiblings { payload }]
+        let prepared = match devices {
+            Some(devices) => session_manager.prepare_local_sibling_send_to_devices(
+                ctx,
+                devices,
+                payload.clone(),
+            )?,
+            None => session_manager
+                .prepare_local_sibling_send_reusing_all_sessions(ctx, payload.clone())?,
         };
+        let pending_fanouts = (!prepared.relay_gaps.is_empty())
+            .then_some(GroupPendingFanout::LocalSiblings { payload })
+            .into_iter()
+            .collect();
         Ok(GroupPreparedPublish {
             deliveries: prepared.deliveries,
             invite_responses: prepared.invite_responses,
@@ -386,14 +421,37 @@ where
     where
         R: RngCore + CryptoRng,
     {
+        let targets = recipients.into_iter().map(|owner| (owner, None)).collect();
+        self.fanout_payload_to_targets(session_manager, ctx, targets, payload)
+    }
+
+    pub(super) fn fanout_payload_to_targets<R>(
+        &mut self,
+        session_manager: &mut SessionManager,
+        ctx: &mut ProtocolContext<'_, R>,
+        targets: Vec<(OwnerPubkey, Option<Vec<DevicePubkey>>)>,
+        payload: &GroupPairwiseCommand,
+    ) -> Result<GroupPreparedPublish>
+    where
+        R: RngCore + CryptoRng,
+    {
         let mut prepared = GroupPreparedPublish::empty();
         let payload_bytes = self
             .payload_codec
             .encode_pairwise_command(encode_context(session_manager, ctx), payload)?;
 
-        for recipient in recipients {
-            let next =
-                session_manager.prepare_remote_send(ctx, recipient, payload_bytes.clone())?;
+        for (recipient, devices) in targets {
+            let next = match devices {
+                Some(devices) => session_manager.prepare_remote_send_to_devices(
+                    ctx,
+                    recipient,
+                    devices,
+                    payload_bytes.clone(),
+                )?,
+                None => {
+                    session_manager.prepare_remote_send(ctx, recipient, payload_bytes.clone())?
+                }
+            };
             prepared.deliveries.extend(next.deliveries);
             prepared.invite_responses.extend(next.invite_responses);
             if !next.relay_gaps.is_empty() {

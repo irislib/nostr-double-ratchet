@@ -197,12 +197,36 @@ fn sender_key_group_create_syncs_to_local_sibling() -> Result<()> {
     assert!(settled.local_sibling.deliveries.is_empty());
     assert!(settled.local_sibling.sender_key_messages.is_empty());
     assert_eq!(settled.remote.sender_key_messages.len(), 1);
+
+    // Metadata edits that do not change membership/devices already sync metadata;
+    // the next ordinary message must not re-send sibling metadata or unchanged keys.
+    let renamed = restored.update_name(
+        &mut alice1_manager,
+        &mut context(48, 1_900_031_048),
+        &created.group.group_id,
+        "Renamed sender-key siblings".to_string(),
+    )?;
+    assert!(!renamed.local_sibling.deliveries.is_empty());
+    let after_rename = send(&mut restored, &mut alice1_manager, 49)?;
+    assert!(
+        after_rename.local_sibling.deliveries.is_empty(),
+        "ordinary send after rename must not resend unchanged sibling metadata or key"
+    );
+
     let alice3 = manager_device(30, 35);
     alice1_manager.apply_local_roster(roster_for(&[&alice1, &alice2, &alice3], 49));
     let added = send(&mut restored, &mut alice1_manager, 50)?;
     assert!(
         !added.local_sibling.pending_fanouts.is_empty(),
         "new offline sibling needs a durable bootstrap"
+    );
+    assert!(
+        added
+            .local_sibling
+            .deliveries
+            .iter()
+            .all(|d| d.device_pubkey != alice2.device_pubkey),
+        "already-synced sibling alice2 must not receive a duplicate copy when alice3 is added"
     );
     let again = send(&mut restored, &mut alice1_manager, 51)?;
     assert!(
@@ -221,6 +245,14 @@ fn sender_key_group_create_syncs_to_local_sibling() -> Result<()> {
     observe_signed_peer_app_keys(&mut alice1_manager, &bob, &[&bob, &bob2], 54)?;
     let extended = send(&mut restored, &mut alice1_manager, 55)?;
     assert!(!extended.remote.pending_fanouts.is_empty());
+    assert!(
+        extended
+            .remote
+            .deliveries
+            .iter()
+            .all(|d| d.device_pubkey != bob.device_pubkey),
+        "already-synced remote device bob1 must not receive a duplicate copy when bob2 is added"
+    );
     observe_signed_peer_app_keys(&mut alice1_manager, &bob, &[&bob2], 56)?;
     let revoked = send(&mut restored, &mut alice1_manager, 57)?;
     assert_ne!(

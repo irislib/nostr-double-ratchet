@@ -110,17 +110,21 @@ impl VerifiedAppKeysIndex {
         let Some(head) = self.heads.get(&owner) else {
             return DeviceMembership::Missing;
         };
-        let membership = head
-            .candidates
-            .values()
-            .map(|candidate| candidate.app_keys.get_device(&device).is_some())
-            .collect::<BTreeSet<_>>();
-        if membership.len() != 1 {
-            DeviceMembership::Ambiguous
-        } else if membership.contains(&true) {
-            DeviceMembership::Authorized
-        } else {
-            DeviceMembership::Excluded
+        let (mut has_authorized, mut has_excluded) = (false, false);
+        for candidate in head.candidates.values() {
+            if candidate.app_keys.get_device(&device).is_some() {
+                has_authorized = true;
+            } else {
+                has_excluded = true;
+            }
+            if has_authorized && has_excluded {
+                return DeviceMembership::Ambiguous;
+            }
+        }
+        match (has_authorized, has_excluded) {
+            (true, false) => DeviceMembership::Authorized,
+            (false, true) => DeviceMembership::Excluded,
+            _ => DeviceMembership::Ambiguous,
         }
     }
 
@@ -412,21 +416,14 @@ impl AppKeys {
 
         let mut devices = Vec::new();
         for tag in event.tags.iter() {
-            let vals = tag.clone().to_vec();
-            if vals.first().map(|s| s.as_str()) != Some("device") {
+            let vals = tag.as_slice();
+            if vals.first().map(String::as_str) != Some("device") || vals.len() < 3 {
                 continue;
             }
-            if vals.len() < 3 {
-                continue;
-            }
-
-            let pk_hex = vals[1].clone();
-            let created_at_str = vals[2].clone();
-            let created_at = created_at_str
+            let created_at = vals[2]
                 .parse::<u64>()
                 .unwrap_or_else(|_| event.created_at.as_secs());
-
-            let pk = crate::utils::pubkey_from_hex(&pk_hex)?;
+            let pk = crate::utils::pubkey_from_hex(&vals[1])?;
             devices.push(DeviceEntry::new(pk, created_at));
         }
 
@@ -567,9 +564,8 @@ impl AppKeys {
     }
 
     fn load_encrypted_labels(&mut self, event: &Event, owner_keys: &Keys) -> Result<()> {
-        let Some(encrypted_labels) = tag_values(event, APP_KEYS_ENCRYPTED_DEVICE_LABELS_FACT)
-            .into_iter()
-            .next()
+        let Some(encrypted_labels) =
+            tag_values(event, APP_KEYS_ENCRYPTED_DEVICE_LABELS_FACT).next()
         else {
             return Ok(());
         };
@@ -609,6 +605,8 @@ impl AppKeys {
 
 pub fn encrypted_device_label_payloads_from_app_keys_event(event: &Event) -> Vec<String> {
     tag_values(event, APP_KEYS_ENCRYPTED_DEVICE_LABELS_FACT)
+        .map(str::to_owned)
+        .collect()
 }
 
 pub fn build_app_keys_device_authorization_filter(device_pubkey: PublicKey) -> Filter {
@@ -647,44 +645,39 @@ fn app_keys_authorization_candidate(
             "AppKeys authorization event is too large".to_string(),
         ));
     }
-    let device_tags = event
-        .tags
-        .iter()
-        .filter(|tag| tag.as_slice().first().map(|value| value.as_str()) == Some("device"))
-        .collect::<Vec<_>>();
-    if device_tags.len() > APP_KEYS_AUTHORIZATION_MAX_DEVICES {
-        return Err(Error::InvalidEvent(
-            "AppKeys authorization roster has too many devices".to_string(),
-        ));
-    }
-    if device_tags.iter().any(|tag| {
+    let mut device_tag_count = 0usize;
+    for tag in event.tags.iter() {
         let values = tag.as_slice();
-        values.len() < 3 || values[2].parse::<u64>().is_err()
-    }) {
-        return Err(Error::InvalidEvent(
-            "AppKeys authorization device tag is malformed".to_string(),
-        ));
+        if values.first().map(String::as_str) != Some("device") {
+            continue;
+        }
+        device_tag_count += 1;
+        if device_tag_count > APP_KEYS_AUTHORIZATION_MAX_DEVICES {
+            return Err(Error::InvalidEvent(
+                "AppKeys authorization roster has too many devices".to_string(),
+            ));
+        }
+        if values.len() < 3 || values[2].parse::<u64>().is_err() {
+            return Err(Error::InvalidEvent(
+                "AppKeys authorization device tag is malformed".to_string(),
+            ));
+        }
     }
     AppKeys::from_event(event)
 }
 
-fn tag_values(event: &Event, name: &str) -> Vec<String> {
-    event
-        .tags
-        .iter()
-        .filter_map(|tag| {
-            let vals = tag.clone().to_vec();
-            (vals.first().map(|value| value.as_str()) == Some(name))
-                .then(|| vals.get(1).map(|value| value.trim().to_string()))
-                .flatten()
-        })
-        .filter(|value| !value.is_empty())
-        .collect()
+fn tag_values<'a>(event: &'a Event, name: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+    event.tags.iter().filter_map(move |tag| {
+        let vals = tag.as_slice();
+        (vals.first().map(String::as_str) == Some(name))
+            .then(|| vals.get(1).map(|value| value.trim()))
+            .flatten()
+            .filter(|value| !value.is_empty())
+    })
 }
 
-fn required_tag_value(event: &Event, name: &str) -> Result<String> {
+fn required_tag_value<'a>(event: &'a Event, name: &'a str) -> Result<&'a str> {
     tag_values(event, name)
-        .into_iter()
         .next()
         .ok_or_else(|| Error::InvalidEvent(format!("AppKeys roster missing {name}")))
 }
@@ -696,7 +689,7 @@ fn required_integer(event: &Event, name: &str) -> Result<u64> {
 }
 
 fn pubkey_from_required_tag(event: &Event, name: &str) -> Result<PublicKey> {
-    crate::utils::pubkey_from_hex(&required_tag_value(event, name)?)
+    crate::utils::pubkey_from_hex(required_tag_value(event, name)?)
 }
 
 fn app_keys_profile_id_from_event(event: &Event) -> Result<String> {
@@ -704,15 +697,15 @@ fn app_keys_profile_id_from_event(event: &Event) -> Result<String> {
         .tags
         .iter()
         .filter_map(|tag| {
-            let vals = tag.clone().to_vec();
-            (vals.first().map(|value| value.as_str()) == Some("i")
-                && vals.get(2).map(|value| value.as_str()) == Some("subject"))
-            .then(|| vals.get(1).map(|value| value.trim().to_lowercase()))
+            let vals = tag.as_slice();
+            (vals.first().map(String::as_str) == Some("i")
+                && vals.get(2).map(String::as_str) == Some("subject"))
+            .then(|| vals.get(1).map(|value| value.trim()))
             .flatten()
         })
         .next()
         .ok_or_else(|| Error::InvalidEvent("AppKeys roster missing profile subject".to_string()))?;
-    canonical_profile_id(&profile_id)
+    canonical_profile_id(profile_id)
 }
 
 fn canonical_profile_id(profile_id: &str) -> Result<String> {
@@ -747,11 +740,6 @@ fn current_unix_timestamp() -> u64 {
 }
 
 pub fn is_app_keys_event(event: &Event) -> bool {
-    if event.kind.as_u16() != APP_KEYS_SNAPSHOT_KIND as u16 {
-        return false;
-    }
-
-    tag_values(event, "type")
-        .iter()
-        .any(|value| value == APP_KEYS_FACT_TYPE)
+    event.kind.as_u16() == APP_KEYS_SNAPSHOT_KIND as u16
+        && tag_values(event, "type").any(|value| value == APP_KEYS_FACT_TYPE)
 }

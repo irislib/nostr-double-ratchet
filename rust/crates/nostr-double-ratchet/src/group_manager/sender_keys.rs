@@ -30,21 +30,39 @@ where
         let force_rotate = self.local_sender_key_has_removed_recipients(record, local_device)
             || self.device_removal_requires_rotation(&id, &devices);
         let digest = Self::group_roster_digest(record)?;
-        let siblings_changed = previous.is_none_or(|state| {
-            state.roster_digest != digest
-                || state.device_rosters.get(&self.local_owner_pubkey)
-                    != devices.get(&self.local_owner_pubkey)
-        });
-        let changed_owners: BTreeSet<_> = record
-            .remote_members(self.local_owner_pubkey)
-            .into_iter()
-            .filter(|owner| {
-                previous.is_none_or(|p| p.device_rosters.get(owner) != devices.get(owner))
-            })
-            .collect();
+        let first_delivery = previous.is_none();
+        let roster_changed = previous.is_some_and(|state| state.roster_digest != digest);
+        let new_local_siblings: Vec<DevicePubkey> =
+            match (previous, devices.get(&self.local_owner_pubkey)) {
+                (Some(prev), Some(cur)) => {
+                    let old = prev.device_rosters.get(&self.local_owner_pubkey);
+                    cur.iter()
+                        .copied()
+                        .filter(|d| *d != local_device && old.is_none_or(|o| !o.contains(d)))
+                        .collect()
+                }
+                _ => Vec::new(),
+            };
+        let new_remote_devices: Vec<(OwnerPubkey, Vec<DevicePubkey>)> = match previous {
+            Some(prev) => record
+                .remote_members(self.local_owner_pubkey)
+                .into_iter()
+                .filter_map(|owner| {
+                    let cur = devices.get(&owner)?;
+                    let old = prev.device_rosters.get(&owner);
+                    let added: Vec<DevicePubkey> = cur
+                        .iter()
+                        .copied()
+                        .filter(|d| old.is_none_or(|o| !o.contains(d)))
+                        .collect();
+                    (!added.is_empty()).then_some((owner, added))
+                })
+                .collect(),
+            None => Vec::new(),
+        };
         let (distribution, rotated) =
             self.ensure_local_sender_key_record(ctx, record, local_device, force_rotate)?;
-        let mut recipients: BTreeSet<_> = self
+        let recipients: BTreeSet<_> = self
             .sender_key_distribution_recipients(
                 record,
                 local_device,
@@ -53,20 +71,48 @@ where
             )
             .into_iter()
             .collect();
-        recipients.extend(changed_owners);
         if !recipients.is_empty() {
             remote = self.fanout_sender_key_distribution(
                 session_manager,
                 ctx,
-                recipients.into_iter().collect(),
+                recipients.iter().copied().collect(),
                 &distribution,
             )?;
         }
+        if !rotated {
+            let added_targets: Vec<_> = new_remote_devices
+                .into_iter()
+                .filter(|(owner, _)| !recipients.contains(owner))
+                .collect();
+            if !added_targets.is_empty() {
+                let extra = self.fanout_sender_key_distribution_to_devices(
+                    session_manager,
+                    ctx,
+                    added_targets,
+                    &distribution,
+                )?;
+                merge_group_prepared_publish(&mut remote, extra);
+            }
+        }
         let mut local_sibling = GroupPreparedPublish::empty();
-        if rotated || siblings_changed {
+        if first_delivery || roster_changed {
             local_sibling = self.local_sibling_sync(session_manager, ctx, record)?;
-            let key =
-                self.local_sibling_sender_key_distribution(session_manager, ctx, &distribution)?;
+        } else if !new_local_siblings.is_empty() {
+            local_sibling = self.local_sibling_sync_devices(
+                session_manager,
+                ctx,
+                record,
+                Some(new_local_siblings.clone()),
+            )?;
+        }
+        if first_delivery || rotated || !new_local_siblings.is_empty() {
+            let key_devices = (!first_delivery && !rotated).then_some(new_local_siblings);
+            let key = self.local_sibling_sender_key_distribution_for(
+                session_manager,
+                ctx,
+                key_devices,
+                &distribution,
+            )?;
             merge_group_prepared_publish(&mut local_sibling, key);
         }
         let sender_record = self
@@ -162,6 +208,26 @@ where
         })
     }
 
+    pub(super) fn remember_local_roster_sync(
+        &mut self,
+        record: &GroupRecord,
+        local_device: DevicePubkey,
+    ) -> Result<()> {
+        let id = SenderKeyRecordId::new(
+            record.group_id.clone(),
+            self.local_owner_pubkey,
+            local_device,
+        );
+        if let Some(delivery) = self
+            .sender_keys
+            .get_mut(&id)
+            .and_then(|sender| sender.delivery_state.as_mut())
+        {
+            delivery.roster_digest = Self::group_roster_digest(record)?;
+        }
+        Ok(())
+    }
+
     fn remember_bootstrap(
         &mut self,
         group: &GroupRecord,
@@ -190,7 +256,7 @@ where
         session_manager: &mut SessionManager,
         ctx: &mut ProtocolContext<'_, R>,
         record: &GroupRecord,
-        mut prepared: GroupPreparedSend,
+        prepared: GroupPreparedSend,
     ) -> Result<GroupPreparedSend>
     where
         R: RngCore + CryptoRng,
@@ -205,20 +271,7 @@ where
             &id,
             &Self::group_recipient_devices(record, session_manager),
         );
-        let (distribution, _) =
-            self.ensure_local_sender_key_record(ctx, record, local_device, rotate)?;
-        let remote = self.fanout_sender_key_distribution(
-            session_manager,
-            ctx,
-            record.remote_members(self.local_owner_pubkey),
-            &distribution,
-        )?;
-        merge_group_prepared_publish(&mut prepared.remote, remote);
-        let local =
-            self.local_sibling_sender_key_distribution(session_manager, ctx, &distribution)?;
-        merge_group_prepared_publish(&mut prepared.local_sibling, local);
-        self.remember_bootstrap(record, session_manager, distribution.key_id)?;
-        Ok(prepared)
+        self.prepare_sender_key_distribution(session_manager, ctx, record, prepared, rotate)
     }
 
     pub(super) fn prepare_sender_key_rotation<R>(
@@ -226,14 +279,28 @@ where
         session_manager: &mut SessionManager,
         ctx: &mut ProtocolContext<'_, R>,
         record: &GroupRecord,
+        prepared: GroupPreparedSend,
+    ) -> Result<GroupPreparedSend>
+    where
+        R: RngCore + CryptoRng,
+    {
+        self.prepare_sender_key_distribution(session_manager, ctx, record, prepared, true)
+    }
+
+    fn prepare_sender_key_distribution<R>(
+        &mut self,
+        session_manager: &mut SessionManager,
+        ctx: &mut ProtocolContext<'_, R>,
+        record: &GroupRecord,
         mut prepared: GroupPreparedSend,
+        force_rotate: bool,
     ) -> Result<GroupPreparedSend>
     where
         R: RngCore + CryptoRng,
     {
         let local_device = session_manager.local_device_pubkey();
         let (distribution, _) =
-            self.ensure_local_sender_key_record(ctx, record, local_device, true)?;
+            self.ensure_local_sender_key_record(ctx, record, local_device, force_rotate)?;
         let remote = self.fanout_sender_key_distribution(
             session_manager,
             ctx,
@@ -367,6 +434,35 @@ where
         Ok(prepared)
     }
 
+    fn fanout_sender_key_distribution_to_devices<R>(
+        &mut self,
+        session_manager: &mut SessionManager,
+        ctx: &mut ProtocolContext<'_, R>,
+        targets: Vec<(OwnerPubkey, Vec<DevicePubkey>)>,
+        distribution: &SenderKeyDistribution,
+    ) -> Result<GroupPreparedPublish>
+    where
+        R: RngCore + CryptoRng,
+    {
+        let owners: Vec<_> = targets.iter().map(|(owner, _)| *owner).collect();
+        let targets = targets.into_iter().map(|(o, d)| (o, Some(d))).collect();
+        let prepared = self.fanout_payload_to_targets(
+            session_manager,
+            ctx,
+            targets,
+            &GroupPairwiseCommand::SenderKeyDistribution {
+                distribution: distribution.clone(),
+            },
+        )?;
+        self.record_sender_key_repair_snapshot(
+            &distribution.group_id,
+            session_manager.local_device_pubkey(),
+            distribution,
+            &owners,
+        );
+        Ok(prepared)
+    }
+
     pub(super) fn local_sibling_sender_key_distribution<R>(
         &mut self,
         session_manager: &mut SessionManager,
@@ -376,10 +472,23 @@ where
     where
         R: RngCore + CryptoRng,
     {
-        let prepared = self.local_sibling_payload(
+        self.local_sibling_sender_key_distribution_for(session_manager, ctx, None, distribution)
+    }
+
+    fn local_sibling_sender_key_distribution_for<R>(
+        &mut self,
+        session_manager: &mut SessionManager,
+        ctx: &mut ProtocolContext<'_, R>,
+        devices: Option<Vec<DevicePubkey>>,
+        distribution: &SenderKeyDistribution,
+    ) -> Result<GroupPreparedPublish>
+    where
+        R: RngCore + CryptoRng,
+    {
+        let prepared = self.local_sibling_payload_for(
             session_manager,
             ctx,
-            &distribution.group_id,
+            devices,
             &GroupPairwiseCommand::SenderKeyDistribution {
                 distribution: distribution.clone(),
             },

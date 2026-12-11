@@ -1,10 +1,8 @@
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils";
 import * as nip44 from "nostr-tools/nip44";
 
-import { hmac } from "@noble/hashes/hmac";
-import { sha256 } from "@noble/hashes/sha256";
 import { base64Decode, base64Encode } from "./base64.js";
-import { senderKeyTrial } from "./group/SenderKeyTrial.js";
+import { HmacSha256Scratch, senderKeyTrial } from "./group/SenderKeyTrial.js";
 
 /**
  * Maximum number of message keys we will derive-and-cache to support out-of-order delivery.
@@ -16,9 +14,12 @@ export const SENDER_KEY_MAX_SKIP = 10_000;
 /** Bound the amount of cached skipped message keys to limit memory/CPU DoS. */
 export const SENDER_KEY_MAX_STORED_SKIPPED_KEYS = 2_000;
 
-const SENDER_KEY_EXTRACT = hmac.create(sha256, new TextEncoder().encode("ndr-sender-key-v1"));
+const SENDER_KEY_EXTRACT = new HmacSha256Scratch();
+SENDER_KEY_EXTRACT.setKey(new TextEncoder().encode("ndr-sender-key-v1"));
+const EXPAND_SCRATCH = new HmacSha256Scratch();
 const NEXT_CHAIN_INFO = new Uint8Array([1, 1]);
 const MESSAGE_KEY_INFO = new Uint8Array([2, 1]);
+const PRK_SCRATCH = new Uint8Array(32);
 
 export interface SenderKeyDistribution {
   groupId: string;
@@ -32,37 +33,27 @@ export interface SenderKeyDistribution {
   senderEventPubkey?: string;
 }
 
+function isNonNegativeInt(v: unknown): v is number {
+  return typeof v === "number" && Number.isInteger(v) && v >= 0;
+}
+
 export function parseSenderKeyDistribution(
   content: string,
 ): SenderKeyDistribution | null {
   try {
-    const distribution = JSON.parse(content) as Partial<SenderKeyDistribution>;
-    if (!distribution || typeof distribution !== "object") return null;
-    if (typeof distribution.groupId !== "string") return null;
+    const d = JSON.parse(content) as Partial<SenderKeyDistribution>;
     if (
-      typeof distribution.keyId !== "number" ||
-      !Number.isInteger(distribution.keyId) ||
-      distribution.keyId < 0
-    ) return null;
-    if (
-      typeof distribution.chainKey !== "string" ||
-      !/^[0-9a-f]{64}$/i.test(distribution.chainKey)
-    ) return null;
-    if (
-      typeof distribution.iteration !== "number" ||
-      !Number.isInteger(distribution.iteration) ||
-      distribution.iteration < 0
-    ) return null;
-    if (
-      typeof distribution.createdAt !== "number" ||
-      !Number.isInteger(distribution.createdAt) ||
-      distribution.createdAt < 0
-    ) return null;
-    if (
-      distribution.senderEventPubkey !== undefined &&
-      typeof distribution.senderEventPubkey !== "string"
-    ) return null;
-    return distribution as SenderKeyDistribution;
+      !d || typeof d !== "object" ||
+      typeof d.groupId !== "string" ||
+      !isNonNegativeInt(d.keyId) ||
+      typeof d.chainKey !== "string" || !/^[0-9a-f]{64}$/i.test(d.chainKey) ||
+      !isNonNegativeInt(d.iteration) ||
+      !isNonNegativeInt(d.createdAt) ||
+      (d.senderEventPubkey !== undefined && typeof d.senderEventPubkey !== "string")
+    ) {
+      return null;
+    }
+    return d as SenderKeyDistribution;
   } catch {
     return null;
   }
@@ -87,15 +78,33 @@ interface SenderKeyBlindDecryptPlan extends SenderKeyBlindDecryptResult {
   nextState: SenderKeyState;
 }
 
-function deriveMessageKey(chainKey: Uint8Array): [Uint8Array, Uint8Array] {
+function deriveMessageKeyInto(
+  chainKey: Uint8Array,
+  nextChainOut: Uint8Array,
+  messageKeyOut: Uint8Array,
+): void {
   // Exactly kdf(chainKey, salt, 2): each output is one HKDF block,
   // HMAC(PRK, info || 0x01). Share HMAC setup, not secret key material.
-  const prk = SENDER_KEY_EXTRACT.clone().update(chainKey).digest();
-  const expand = hmac.create(sha256, prk);
-  prk.fill(0);
-  const nextChainKey = expand.clone().update(NEXT_CHAIN_INFO).digest();
-  const messageKey = expand.update(MESSAGE_KEY_INFO).digest();
+  SENDER_KEY_EXTRACT.digest1Into(chainKey, PRK_SCRATCH);
+  EXPAND_SCRATCH.setKey(PRK_SCRATCH);
+  PRK_SCRATCH.fill(0);
+  EXPAND_SCRATCH.digest1Into(NEXT_CHAIN_INFO, nextChainOut);
+  EXPAND_SCRATCH.digest1Into(MESSAGE_KEY_INFO, messageKeyOut);
+  EXPAND_SCRATCH.destroy();
+}
+
+function deriveMessageKey(chainKey: Uint8Array): [Uint8Array, Uint8Array] {
+  const nextChainKey = new Uint8Array(32);
+  const messageKey = new Uint8Array(32);
+  deriveMessageKeyInto(chainKey, nextChainKey, messageKey);
   return [nextChainKey, messageKey];
+}
+
+function bytesEqual32(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== 32 || b.length !== 32) return false;
+  let diff = 0;
+  for (let i = 0; i < 32; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
 }
 
 function decryptWithMessageKeyBytes(
@@ -106,13 +115,9 @@ function decryptWithMessageKeyBytes(
   return nip44.v2.decrypt(payload, messageKey);
 }
 
-function validateMessageNumber(messageNumber: number): void {
-  if (
-    !Number.isInteger(messageNumber) ||
-    messageNumber < 0 ||
-    messageNumber > 0xffff_ffff
-  ) {
-    throw new Error("Invalid messageNumber (expected u32)");
+function assertU32(value: number, name: string): void {
+  if (!Number.isInteger(value) || value < 0 || value > 0xffff_ffff) {
+    throw new Error(`Invalid ${name} (expected u32)`);
   }
 }
 
@@ -129,19 +134,11 @@ export class SenderKeyState {
   private skippedMessageKeys: Map<number, Uint8Array>;
 
   constructor(keyId: number, chainKey: Uint8Array, iteration: number) {
-    if (!Number.isInteger(keyId) || keyId < 0 || keyId > 0xffff_ffff) {
-      throw new Error("Invalid keyId (expected u32)");
-    }
+    assertU32(keyId, "keyId");
     if (!(chainKey instanceof Uint8Array) || chainKey.length !== 32) {
       throw new Error("Invalid chainKey (expected 32 bytes)");
     }
-    if (
-      !Number.isInteger(iteration) ||
-      iteration < 0 ||
-      iteration > 0xffff_ffff
-    ) {
-      throw new Error("Invalid iteration (expected u32)");
-    }
+    assertU32(iteration, "iteration");
 
     this.keyId = keyId >>> 0;
     this.chainKey = new Uint8Array(chainKey);
@@ -161,30 +158,41 @@ export class SenderKeyState {
     return this.skippedMessageKeys.size;
   }
 
+  hasSkippedKey(messageNumber: number): boolean {
+    return this.skippedMessageKeys.has(messageNumber >>> 0);
+  }
+
+  clone(): SenderKeyState {
+    const copy = new SenderKeyState(this.keyId, this.chainKey, this.iteration);
+    for (const [number, key] of this.skippedMessageKeys) {
+      copy.skippedMessageKeys.set(number, new Uint8Array(key));
+    }
+    return copy;
+  }
+
   encryptToBytes(plaintext: string): {
     messageNumber: number;
     ciphertext: Uint8Array;
   } {
+    const { messageNumber, ciphertext } = this.encrypt(plaintext);
+    return { messageNumber, ciphertext: base64Decode(ciphertext) };
+  }
+
+  encrypt(plaintext: string): { messageNumber: number; ciphertext: string } {
     if (this.iteration === 0xffff_ffff) {
       throw new Error("sender-key iteration overflow");
     }
     const messageNumber = this.iteration;
     const [nextChainKey, messageKey] = deriveMessageKey(this.chainKey);
-    const payload = nip44.v2.encrypt(plaintext, messageKey);
-    const ciphertext = base64Decode(payload);
+    const ciphertext = nip44.v2.encrypt(plaintext, messageKey);
 
     this.chainKey = nextChainKey;
     this.iteration += 1;
     return { messageNumber, ciphertext };
   }
 
-  encrypt(plaintext: string): { messageNumber: number; ciphertext: string } {
-    const { messageNumber, ciphertext } = this.encryptToBytes(plaintext);
-    return { messageNumber, ciphertext: base64Encode(ciphertext) };
-  }
-
   decryptFromBytes(messageNumber: number, ciphertextBytes: Uint8Array): string {
-    validateMessageNumber(messageNumber);
+    assertU32(messageNumber, "messageNumber");
     const msgNum = messageNumber;
 
     // Old message: try cached skipped key.
@@ -235,82 +243,99 @@ export class SenderKeyState {
    */
   planDecryptFrontier(
     ciphertextBytes: Uint8Array,
+    preparedTrial?: (key: Uint8Array) => string | null,
   ): SenderKeyBlindDecryptPlan | null {
     if (this.iteration === 0xffff_ffff) return null;
 
     const [nextChainKey, messageKey] = deriveMessageKey(this.chainKey);
-    let plaintext: string;
+    let plaintext: string | null;
     try {
-      plaintext = decryptWithMessageKeyBytes(messageKey, ciphertextBytes);
+      const trial = preparedTrial ?? senderKeyTrial(ciphertextBytes);
+      plaintext = trial(messageKey);
     } catch {
       return null;
     }
+    if (plaintext === null) return null;
 
     // Copy retained keys only after authentication. Nothing in this plan consumes
     // skipped keys, and the caller must validate the plaintext before committing it.
-    const nextState = new SenderKeyState(
-      this.keyId,
-      nextChainKey,
-      this.iteration + 1,
-    );
-    for (const [number, key] of this.skippedMessageKeys) {
-      nextState.skippedMessageKeys.set(number, new Uint8Array(key));
-    }
-    return {
-      nextState,
-      keyId: this.keyId,
-      messageNumber: this.iteration,
-      plaintext,
-    };
+    const nextState = this.clone();
+    nextState.chainKey = nextChainKey;
+    nextState.iteration = this.iteration + 1;
+    return { nextState, keyId: this.keyId, messageNumber: this.iteration, plaintext };
   }
 
-  planDecryptBlind(ciphertextBytes: Uint8Array): SenderKeyBlindDecryptPlan {
-    const trial = senderKeyTrial(ciphertextBytes);
-    for (const [
-      messageNumber,
-      messageKey,
-    ] of this.skippedMessageKeys.entries()) {
+  planDecryptBlind(
+    ciphertextBytes: Uint8Array,
+    preparedTrial?: (key: Uint8Array) => string | null,
+  ): SenderKeyBlindDecryptPlan {
+    const trial = preparedTrial ?? senderKeyTrial(ciphertextBytes);
+    for (const [messageNumber, messageKey] of this.skippedMessageKeys.entries()) {
       try {
         const plaintext = trial(messageKey);
         if (plaintext === null) continue;
-        const nextState = SenderKeyState.fromJSON(this.toJSON());
+        const nextState = this.clone();
         nextState.skippedMessageKeys.delete(messageNumber);
-        return {
-          nextState,
-          keyId: this.keyId,
-          messageNumber,
-          plaintext,
-        };
+        return { nextState, keyId: this.keyId, messageNumber, plaintext };
       } catch {
         // Try the next cached key.
       }
     }
 
-    const nextState = SenderKeyState.fromJSON(this.toJSON());
-    const maxMessageNumber = Math.min(
-      0xffff_ffff,
-      this.iteration + SENDER_KEY_MAX_SKIP,
-    );
+    const startIteration = this.iteration;
+    const maxMessageNumber = Math.min(0xffff_ffff, startIteration + SENDER_KEY_MAX_SKIP);
+    const chainKey = new Uint8Array(this.chainKey);
+    const nextChainKey = new Uint8Array(32);
+    const messageKey = new Uint8Array(32);
+    const cap = SENDER_KEY_MAX_STORED_SKIPPED_KEYS;
+    let ringNums: Uint32Array | undefined;
+    let ringKeys: Uint8Array | undefined;
+    let count = 0;
 
-    while (nextState.iteration <= maxMessageNumber) {
-      const messageNumber = nextState.iteration;
-      const [nextChainKey, messageKey] = deriveMessageKey(nextState.chainKey);
-      nextState.chainKey = nextChainKey;
-      if (nextState.iteration === 0xffff_ffff) {
-        throw new Error("sender-key iteration overflow");
-      }
-      nextState.iteration = (nextState.iteration + 1) >>> 0;
-
-      try {
-        const plaintext = trial(messageKey);
-        if (plaintext !== null) {
-          nextState.pruneSkipped();
-          return { nextState, keyId: this.keyId, messageNumber, plaintext };
+    try {
+      for (let messageNumber = startIteration; messageNumber <= maxMessageNumber; messageNumber++) {
+        deriveMessageKeyInto(chainKey, nextChainKey, messageKey);
+        chainKey.set(nextChainKey);
+        if (messageNumber === 0xffff_ffff) {
+          throw new Error("sender-key iteration overflow");
         }
-      } catch {
-        // A matching MAC still needs the canonical padding/version checks.
+
+        try {
+          const plaintext = trial(messageKey);
+          if (plaintext !== null) {
+            const nextState = this.clone();
+            nextState.chainKey = new Uint8Array(chainKey);
+            nextState.iteration = (messageNumber + 1) >>> 0;
+            if (ringNums && ringKeys && count > 0) {
+              const kept = Math.min(count, cap);
+              for (let i = count - kept; i < count; i++) {
+                const slot = i % cap;
+                nextState.skippedMessageKeys.set(
+                  ringNums[slot],
+                  ringKeys.slice(slot * 32, slot * 32 + 32),
+                );
+              }
+            }
+            nextState.pruneSkipped();
+            return { nextState, keyId: this.keyId, messageNumber, plaintext };
+          }
+        } catch {
+          // A matching MAC still needs the canonical padding/version checks.
+        }
+        if (!ringNums) {
+          ringNums = new Uint32Array(cap);
+          ringKeys = new Uint8Array(cap * 32);
+        }
+        const slot = count % cap;
+        ringNums[slot] = messageNumber;
+        ringKeys!.set(messageKey, slot * 32);
+        count++;
       }
-      nextState.skippedMessageKeys.set(messageNumber, messageKey);
+    } finally {
+      chainKey.fill(0);
+      nextChainKey.fill(0);
+      messageKey.fill(0);
+      ringKeys?.fill(0);
     }
 
     throw new Error("sender-key blind decrypt failed");
@@ -329,7 +354,7 @@ export class SenderKeyState {
   }
 
   decrypt(messageNumber: number, ciphertext: string): string {
-    validateMessageNumber(messageNumber);
+    assertU32(messageNumber, "messageNumber");
     const msgNum = messageNumber;
 
     // Preserve Rust behavior: reject far-ahead message numbers without requiring a well-formed
@@ -386,14 +411,10 @@ export class SenderKeyState {
   }
 
   private replaceWith(other: SenderKeyState): void {
-    this.chainKey = new Uint8Array(other.chainKey);
-    this.iteration = other.iteration;
-    this.skippedMessageKeys = new Map(
-      Array.from(other.skippedMessageKeys.entries()).map(([k, v]) => [
-        k,
-        new Uint8Array(v),
-      ]),
-    );
+    const copy = other.clone();
+    this.chainKey = copy.chainKey;
+    this.iteration = copy.iteration;
+    this.skippedMessageKeys = copy.skippedMessageKeys;
   }
 
   /**
@@ -428,7 +449,7 @@ export class SenderKeyState {
       messageKeys.push([number, messageKey]);
       chainKey = nextChainKey;
     }
-    if (bytesToHex(chainKey) !== bytesToHex(originChainKey)) return false;
+    if (!bytesEqual32(chainKey, originChainKey)) return false;
     for (const [number, messageKey] of messageKeys) {
       if (!this.skippedMessageKeys.has(number)) {
         this.skippedMessageKeys.set(number, messageKey);

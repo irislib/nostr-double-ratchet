@@ -35,14 +35,13 @@ impl GroupPayloadCodec for JsonGroupPayloadCodecV1 {
     }
 
     fn decode_pairwise_command(&self, payload: &[u8]) -> Result<Option<GroupPairwiseCommand>> {
-        if let Some(command) = decode_master_metadata_snapshot(payload)? {
-            return Ok(Some(command));
-        }
-        if let Some(command) = decode_sender_key_distribution(payload)? {
-            return Ok(Some(command));
-        }
-        if let Some(command) = decode_sender_key_repair_request(payload)? {
-            return Ok(Some(command));
+        if let Some(event) = decode_verified_unsigned_event(payload)? {
+            return match event.kind.as_u16() as u32 {
+                GROUP_ROSTER_FACT_KIND => decode_master_metadata_snapshot(&event),
+                GROUP_SENDER_KEY_DISTRIBUTION_KIND => decode_sender_key_distribution(&event),
+                GROUP_SENDER_KEY_REPAIR_REQUEST_KIND => decode_sender_key_repair_request(&event),
+                _ => Ok(None),
+            };
         }
 
         let Ok(envelope) = serde_json::from_slice::<GroupWireEnvelopeV1>(payload) else {
@@ -113,17 +112,12 @@ fn encode_master_metadata_snapshot(
     Ok(serde_json::to_vec(&event)?)
 }
 
-fn decode_master_metadata_snapshot(payload: &[u8]) -> Result<Option<GroupPairwiseCommand>> {
-    let Some(event) = decode_verified_unsigned_event(payload)? else {
-        return Ok(None);
-    };
-    if event.kind.as_u16() as u32 != GROUP_ROSTER_FACT_KIND
-        || !unsigned_is_group_roster_fact_event(&event)
-    {
+fn decode_master_metadata_snapshot(event: &UnsignedEvent) -> Result<Option<GroupPairwiseCommand>> {
+    if !unsigned_is_group_roster_fact_event(event) {
         return Ok(None);
     }
 
-    let snapshot = group_roster_snapshot_from_unsigned_event(&event)?;
+    let snapshot = group_roster_snapshot_from_unsigned_event(event)?;
     Ok(Some(GroupPairwiseCommand::MetadataSnapshot { snapshot }))
 }
 
@@ -155,26 +149,19 @@ fn encode_sender_key_distribution(
     Ok(serde_json::to_vec(&event)?)
 }
 
-fn decode_sender_key_distribution(payload: &[u8]) -> Result<Option<GroupPairwiseCommand>> {
-    let Some(event) = decode_verified_unsigned_event(payload)? else {
-        return Ok(None);
-    };
-    if event.kind.as_u16() as u32 != GROUP_SENDER_KEY_DISTRIBUTION_KIND {
-        return Ok(None);
-    }
-
+fn decode_sender_key_distribution(event: &UnsignedEvent) -> Result<Option<GroupPairwiseCommand>> {
     let content = serde_json::from_str::<SenderKeyDistributionContent>(&event.content)?;
     if content.group_id.is_empty() {
         return Ok(None);
     }
-    if let Some(tagged_group_id) = first_tag_value(&event, GROUP_LABEL_TAG) {
+    if let Some(tagged_group_id) = first_tag_value(event, GROUP_LABEL_TAG) {
         if tagged_group_id != content.group_id {
             return Err(Error::Parse(
                 "sender-key distribution group id/tag mismatch".to_string(),
             ));
         }
     }
-    if let Some(tagged_key_id) = first_tag_value(&event, KEY_TAG) {
+    if let Some(tagged_key_id) = first_tag_value(event, KEY_TAG) {
         let tagged_key_id = tagged_key_id
             .parse::<u32>()
             .map_err(|error| Error::Parse(error.to_string()))?;
@@ -248,44 +235,34 @@ fn encode_sender_key_repair_request(
     Ok(serde_json::to_vec(&event)?)
 }
 
-fn decode_sender_key_repair_request(payload: &[u8]) -> Result<Option<GroupPairwiseCommand>> {
-    let Some(event) = decode_verified_unsigned_event(payload)? else {
-        return Ok(None);
-    };
-    if event.kind.as_u16() as u32 != GROUP_SENDER_KEY_REPAIR_REQUEST_KIND {
-        return Ok(None);
-    }
-
+fn decode_sender_key_repair_request(event: &UnsignedEvent) -> Result<Option<GroupPairwiseCommand>> {
     let content = serde_json::from_str::<SenderKeyRepairRequestContent>(&event.content)?;
     if content.group_id.is_empty() {
         return Ok(None);
     }
-    require_tag_string(&event, GROUP_LABEL_TAG, &content.group_id)?;
-    require_tag_string(&event, SENDER_TAG, &content.sender_event_pubkey)?;
-    match content.key_id {
-        Some(key_id) => require_tag_u32(&event, KEY_TAG, key_id)?,
-        None => {
-            if first_tag_value(&event, KEY_TAG).is_some() {
-                return Err(Error::Parse("key tag mismatch".to_string()));
-            }
-        }
-    }
-    match content.message_number {
-        Some(message_number) => require_tag_u32(&event, MESSAGE_TAG, message_number)?,
-        None => {
-            if first_tag_value(&event, MESSAGE_TAG).is_some() {
-                return Err(Error::Parse("message tag mismatch".to_string()));
-            }
-        }
-    }
-    match content.required_revision {
-        Some(required_revision) => require_tag_u64(&event, REVISION_TAG, required_revision)?,
-        None => {
-            if first_tag_value(&event, REVISION_TAG).is_some() {
-                return Err(Error::Parse("revision tag mismatch".to_string()));
-            }
-        }
-    }
+    require_tag_string(event, GROUP_LABEL_TAG, &content.group_id)?;
+    require_tag_string(event, SENDER_TAG, &content.sender_event_pubkey)?;
+    verify_optional_tag(
+        event,
+        KEY_TAG,
+        content.key_id,
+        require_tag_u32,
+        "key tag mismatch",
+    )?;
+    verify_optional_tag(
+        event,
+        MESSAGE_TAG,
+        content.message_number,
+        require_tag_u32,
+        "message tag mismatch",
+    )?;
+    verify_optional_tag(
+        event,
+        REVISION_TAG,
+        content.required_revision,
+        require_tag_u64,
+        "revision tag mismatch",
+    )?;
 
     Ok(Some(GroupPairwiseCommand::SenderKeyRepairRequest {
         request: SenderKeyRepairRequest {
@@ -297,6 +274,22 @@ fn decode_sender_key_repair_request(payload: &[u8]) -> Result<Option<GroupPairwi
             created_at: content.created_at,
         },
     }))
+}
+
+fn verify_optional_tag<T>(
+    event: &UnsignedEvent,
+    tag_name: &str,
+    expected: Option<T>,
+    require: fn(&UnsignedEvent, &str, T) -> Result<()>,
+    mismatch_message: &str,
+) -> Result<()> {
+    match expected {
+        Some(value) => require(event, tag_name, value),
+        None if first_tag_value(event, tag_name).is_some() => {
+            Err(Error::Parse(mismatch_message.to_string()))
+        }
+        None => Ok(()),
+    }
 }
 
 fn decode_verified_unsigned_event(payload: &[u8]) -> Result<Option<UnsignedEvent>> {

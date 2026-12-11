@@ -315,33 +315,25 @@ export abstract class GroupSenderKeys extends GroupState {
   ): Promise<{ state: SenderKeyState; created: boolean }> {
     await this.init();
 
-    if (forceRotate) {
-      const keyId = randomU32();
-      const chainKey = generateSecretKey();
-      const state = new SenderKeyState(keyId, chainKey, 0);
-      await this.saveSenderKeyState(this.ourDevicePubkey, state);
-      await this.storage.put(this.latestKeyIdKey(this.ourDevicePubkey), keyId);
-      return { state, created: true };
-    }
-
-    const latestKeyId = await this.storage.get<number>(
-      this.latestKeyIdKey(this.ourDevicePubkey),
-    );
-    if (
-      typeof latestKeyId === "number" &&
-      Number.isInteger(latestKeyId) &&
-      latestKeyId >= 0
-    ) {
-      const existing = await this.loadSenderKeyState(
-        this.ourDevicePubkey,
-        latestKeyId >>> 0,
+    if (!forceRotate) {
+      const latestKeyId = await this.storage.get<number>(
+        this.latestKeyIdKey(this.ourDevicePubkey),
       );
-      if (existing) {
-        return { state: existing, created: false };
+      if (
+        typeof latestKeyId === "number" &&
+        Number.isInteger(latestKeyId) &&
+        latestKeyId >= 0
+      ) {
+        const existing = await this.loadSenderKeyState(
+          this.ourDevicePubkey,
+          latestKeyId >>> 0,
+        );
+        if (existing) {
+          return { state: existing, created: false };
+        }
       }
     }
 
-    // Missing/invalid: create a fresh sender key state.
     const keyId = randomU32();
     const chainKey = generateSecretKey();
     const state = new SenderKeyState(keyId, chainKey, 0);

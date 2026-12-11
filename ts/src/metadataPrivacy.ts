@@ -6,11 +6,17 @@ import { getPublicKey, nip44 } from "nostr-tools";
 export const METADATA_PRIVACY_VERSION = 2;
 export const METADATA_PRIVACY_TAG = ["v", String(METADATA_PRIVACY_VERSION)];
 
+const METADATA_PRIVACY_VERSION_STR = String(METADATA_PRIVACY_VERSION);
+
 /** A format marker, not authentication: callers must also verify the event. */
 export function hasMetadataPrivacyVersion(event: { tags: string[][] }): boolean {
-  const versions = event.tags.filter(tag => tag[0] === "v");
-  return versions.length === 1 &&
-    versions[0].length === 2 && versions[0][1] === String(METADATA_PRIVACY_VERSION);
+  let matched = false;
+  for (const tag of event.tags) {
+    if (tag[0] !== "v") continue;
+    if (matched || tag.length !== 2 || tag[1] !== METADATA_PRIVACY_VERSION_STR) return false;
+    matched = true;
+  }
+  return matched;
 }
 
 const DOMAIN = utf8ToBytes("NIP-118/responder-key-blinding/v2");

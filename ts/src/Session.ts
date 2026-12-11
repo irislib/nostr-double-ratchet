@@ -14,17 +14,23 @@ import { kdf, deepCopyState } from "./utils.js";
 import { METADATA_PRIVACY_VERSION, METADATA_PRIVACY_TAG, hasMetadataPrivacyVersion, privateResponderPublicKey, privateResponderSecretKey } from "./metadataPrivacy.js";
 
 const MAX_SKIP = 1000;
+const EXPECTED_RUMOR_KEYS = new Set(["content", "created_at", "id", "kind", "pubkey", "tags"]);
+
+function sameBytes32(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== 32 || b.length !== 32) return false;
+  for (let i = 0; i < 32; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
 
 function parseInnerRumor(text: string): Rumor {
   const parsed: unknown = JSON.parse(text)
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
     throw new Error("Invalid Double Ratchet inner rumor")
   }
-  const expectedFields = ["content", "created_at", "id", "kind", "pubkey", "tags"]
-  const actualFields = Object.keys(parsed).sort()
+  const actualFields = Object.keys(parsed)
   if (
-    actualFields.length !== expectedFields.length ||
-    actualFields.some((field, index) => field !== expectedFields[index])
+    actualFields.length !== EXPECTED_RUMOR_KEYS.size ||
+    !actualFields.every((field) => EXPECTED_RUMOR_KEYS.has(field))
   ) {
     throw new Error("Invalid Double Ratchet inner rumor")
   }
@@ -50,11 +56,29 @@ function parseInnerRumor(text: string): Rumor {
 export class Session {
   private internalSubscriptions = new Map<number, EventCallback>();
   private currentInternalSubscriptionId = 0;
+  private conversationKeyCache = new Map<string, { priv: Uint8Array; key: Uint8Array }>();
   public name: string;
 
   // 1. CHANNEL PUBLIC INTERFACE
   constructor(public state: SessionState) {
     this.name = Math.random().toString(36).substring(2, 6);
+  }
+
+  private getConversationKey(ourPrivateKey: Uint8Array, theirPublicKey: string): Uint8Array {
+    const cached = this.conversationKeyCache.get(theirPublicKey);
+    if (cached && sameBytes32(cached.priv, ourPrivateKey)) {
+      return cached.key;
+    }
+    const key = nip44.getConversationKey(ourPrivateKey, theirPublicKey);
+    if (this.conversationKeyCache.size >= 6) {
+      const oldest = this.conversationKeyCache.keys().next().value;
+      if (oldest !== undefined) this.conversationKeyCache.delete(oldest);
+    }
+    this.conversationKeyCache.set(theirPublicKey, {
+      priv: new Uint8Array(ourPrivateKey),
+      key,
+    });
+    return key;
   }
 
   /**
@@ -169,7 +193,7 @@ export class Session {
 
     const [header, encryptedData] = this.ratchetEncrypt(JSON.stringify(rumor));
     
-    const sharedSecret = nip44.getConversationKey(this.state.ourCurrentNostrKey.privateKey, this.state.theirNextNostrPublicKey);
+    const sharedSecret = this.getConversationKey(this.state.ourCurrentNostrKey.privateKey, this.state.theirNextNostrPublicKey);
     const encryptedHeader = nip44.encrypt(JSON.stringify(header), sharedSecret);
     
     const nostrEvent = finalizeEvent({
@@ -230,7 +254,7 @@ export class Session {
     this.state.sendingChainMessageNumber = 0;
     this.state.receivingChainMessageNumber = 0;
 
-    const conversationKey1 = nip44.getConversationKey(this.state.ourNextNostrKey.privateKey, this.state.theirNextNostrPublicKey!);
+    const conversationKey1 = this.getConversationKey(this.state.ourNextNostrKey.privateKey, this.state.theirNextNostrPublicKey!);
     const [theirRootKey, receivingChainKey] = kdf(this.state.rootKey, conversationKey1, 2);
 
     this.state.receivingChainKey = receivingChainKey;
@@ -242,7 +266,7 @@ export class Session {
       privateKey: ourNextSecretKey
     };
 
-    const conversationKey2 = nip44.getConversationKey(this.state.ourNextNostrKey.privateKey, this.state.theirNextNostrPublicKey!);
+    const conversationKey2 = this.getConversationKey(this.state.ourNextNostrKey.privateKey, this.state.theirNextNostrPublicKey!);
     const [rootKey, sendingChainKey] = kdf(theirRootKey, conversationKey2, 2);
     this.state.rootKey = rootKey;
     this.state.sendingChainKey = sendingChainKey;
@@ -264,12 +288,12 @@ export class Session {
       
       // Store header keys
       if (this.state.ourCurrentNostrKey) {
-        const currentSecret = nip44.getConversationKey(this.state.ourCurrentNostrKey.privateKey, nostrSender);
+        const currentSecret = this.getConversationKey(this.state.ourCurrentNostrKey.privateKey, nostrSender);
         if (!this.state.skippedKeys[nostrSender].headerKeys.includes(currentSecret)) {
           this.state.skippedKeys[nostrSender].headerKeys.push(currentSecret);
         }
       }
-      const nextSecret = nip44.getConversationKey(this.state.ourNextNostrKey.privateKey, nostrSender);
+      const nextSecret = this.getConversationKey(this.state.ourNextNostrKey.privateKey, nostrSender);
       if (!this.state.skippedKeys[nostrSender].headerKeys.includes(nextSecret)) {
         this.state.skippedKeys[nostrSender].headerKeys.push(nextSecret);
       }
@@ -301,48 +325,51 @@ export class Session {
   }
 
   // 4. NOSTR EVENT HANDLING
+  private tryDecryptHeaderKey(encryptedHeader: string, key: Uint8Array): Header | undefined {
+    try {
+      return JSON.parse(nip44.decrypt(encryptedHeader, key)) as Header;
+    } catch {
+      return undefined;
+    }
+  }
+
   private decryptHeader(event: { tags: string[][]; pubkey: string }): [Header, boolean, boolean] {
     const encryptedHeader = event.tags.find(([key]) => key === "header")?.[1];
     if (!encryptedHeader) {
       throw new Error("Missing encrypted header");
     }
+    const { ourCurrentNostrKey, ourNextNostrKey, theirCurrentNostrPublicKey, theirNextNostrPublicKey } = this.state;
+    const candidates: Array<[{ privateKey: Uint8Array }, boolean]> = [];
     if (
-      this.state.ourCurrentNostrKey &&
-      (!this.state.theirCurrentNostrPublicKey ||
-        event.pubkey === this.state.theirCurrentNostrPublicKey ||
-        event.pubkey === this.state.theirNextNostrPublicKey)
+      ourCurrentNostrKey &&
+      (!theirCurrentNostrPublicKey ||
+        event.pubkey === theirCurrentNostrPublicKey ||
+        event.pubkey === theirNextNostrPublicKey)
     ) {
-      const currentSecret = nip44.getConversationKey(this.state.ourCurrentNostrKey.privateKey, event.pubkey);
-      try {
-        const header = JSON.parse(nip44.decrypt(encryptedHeader, currentSecret)) as Header;
-        return [header, false, false];
-      } catch {
-        // Decryption with currentSecret failed, try with nextSecret
-      }
+      candidates.push([ourCurrentNostrKey, false]);
+    }
+    if (!theirNextNostrPublicKey || event.pubkey === theirNextNostrPublicKey) {
+      candidates.push([ourNextNostrKey, true]);
+    }
+    if (
+      candidates.length === 2 &&
+      event.pubkey === theirNextNostrPublicKey &&
+      event.pubkey !== theirCurrentNostrPublicKey
+    ) {
+      candidates.reverse();
     }
 
-    if (
-      !this.state.theirNextNostrPublicKey ||
-      event.pubkey === this.state.theirNextNostrPublicKey
-    ) {
-      const nextSecret = nip44.getConversationKey(this.state.ourNextNostrKey.privateKey, event.pubkey);
-      try {
-        const header = JSON.parse(nip44.decrypt(encryptedHeader, nextSecret)) as Header;
-        return [header, true, false];
-      } catch {
-        // Decryption with nextSecret also failed
-      }
+    for (const [keyPair, shouldRatchet] of candidates) {
+      const secret = this.getConversationKey(keyPair.privateKey, event.pubkey);
+      const header = this.tryDecryptHeaderKey(encryptedHeader, secret);
+      if (header) return [header, shouldRatchet, false];
     }
 
     const skippedKeys = this.state.skippedKeys[event.pubkey];
     if (skippedKeys?.headerKeys) {
       for (const key of skippedKeys.headerKeys) {
-        try {
-          const header = JSON.parse(nip44.decrypt(encryptedHeader, key)) as Header;
-          return [header, false, true];
-        } catch {
-          // Decryption failed, try next secret
-        }
+        const header = this.tryDecryptHeaderKey(encryptedHeader, key);
+        if (header) return [header, false, true];
       }
     }
 
@@ -352,10 +379,21 @@ export class Session {
 
   receiveEvent(e: VerifiedEvent): Rumor | undefined {
     if (this.state.metadataPrivacyVersion !== METADATA_PRIVACY_VERSION || !hasMetadataPrivacyVersion(e)) return undefined;
-    const snapshot = deepCopyState(this.state);
 
+    let header: Header;
+    let shouldRatchet: boolean;
+    let isSkipped: boolean;
     try {
-      const [header, shouldRatchet, isSkipped] = this.decryptHeader(e);
+      [header, shouldRatchet, isSkipped] = this.decryptHeader(e);
+    } catch (error) {
+      if (error instanceof Error && error.message.includes("Failed to decrypt header")) {
+        return undefined;
+      }
+      throw error;
+    }
+
+    const snapshot = deepCopyState(this.state);
+    try {
       if (!isSkipped && this.state.theirNextNostrPublicKey !== header.nextPublicKey) {
         this.state.theirCurrentNostrPublicKey = this.state.theirNextNostrPublicKey;
         this.state.theirNextNostrPublicKey = header.nextPublicKey;
@@ -378,16 +416,10 @@ export class Session {
       return innerEvent
     } catch (error) {
       this.state = snapshot;
-      if (error instanceof Error) {
-        if (error.message.includes("Failed to decrypt header")) {
-          return undefined;
-        }
-
-        if (error.message === "invalid MAC") {
-          // Duplicate or stale ciphertexts can hit decrypt() again after a state restore.
-          // nip44 throws "invalid MAC" in that case, but the message has already been handled.
-          return undefined;
-        }
+      if (error instanceof Error && error.message === "invalid MAC") {
+        // Duplicate or stale ciphertexts can hit decrypt() again after a state restore.
+        // nip44 throws "invalid MAC" in that case, but the message has already been handled.
+        return undefined;
       }
       throw error;
     }

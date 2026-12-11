@@ -1,3 +1,4 @@
+use crate::utils::Nip44Trial;
 use crate::{DomainError, Result};
 use base64::Engine;
 use nostr::nips::nip44;
@@ -204,7 +205,9 @@ impl SenderKeyState {
             .checked_add(1)
             .ok_or_else(|| crate::Error::Decryption("sender-key iteration overflow".to_string()))?;
         let (chain_key, message_key) = derive_message_key(&self.chain_key);
-        let plaintext = decrypt_with_message_key(&message_key, ciphertext)?;
+        let plaintext = Nip44Trial::new(ciphertext)
+            .try_decrypt(&message_key)
+            .ok_or_else(|| crate::Error::Decryption("sender-key decrypt failed".to_string()))?;
         let mut next_state = self.clone();
         next_state.chain_key = chain_key;
         next_state.iteration = iteration;
@@ -318,14 +321,8 @@ fn derive_message_key_with_extract(
     mut extract: hkdf::HkdfExtract<sha2::Sha256>,
 ) -> ([u8; 32], [u8; 32]) {
     extract.input_ikm(chain_key);
-    let (_, hk) = extract.finalize();
-    let mut next_chain_key = [0; 32];
-    let mut message_key = [0; 32];
-    hk.expand(&[1], &mut next_chain_key)
-        .expect("32 bytes is valid length");
-    hk.expand(&[2], &mut message_key)
-        .expect("32 bytes is valid length");
-    (next_chain_key, message_key)
+    let (prk, _) = extract.finalize();
+    crate::utils::expand_pair(&prk)
 }
 
 fn decrypt_with_message_key(message_key: &[u8; 32], ciphertext: &[u8]) -> Result<Vec<u8>> {

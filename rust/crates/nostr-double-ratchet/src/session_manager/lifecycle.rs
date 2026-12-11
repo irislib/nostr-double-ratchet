@@ -484,7 +484,6 @@ impl SessionManager {
             return false;
         }
         user.authorized_non_stale_devices()
-            .into_iter()
             .any(|device_pubkey| device_pubkey != self.local_device_pubkey)
     }
 
@@ -497,23 +496,39 @@ impl SessionManager {
     where
         R: RngCore + CryptoRng,
     {
-        let owner_authorized_devices = self.authorized_devices_for_owner(sender_owner);
         let Some(user) = self.users.get_mut(&sender_owner) else {
             return Ok(None);
         };
+        let local_owner_pubkey = self.local_owner_pubkey;
+        let verified_peer_app_keys = &self.verified_peer_app_keys;
+        let roster = user.roster.as_ref();
 
         let mut first_error = None;
-        let device_pubkeys: Vec<DevicePubkey> = user.devices.keys().copied().collect();
-        for device_pubkey in device_pubkeys {
-            let record = user
-                .devices
-                .get_mut(&device_pubkey)
-                .expect("device key collected from map");
-
+        for (&device_pubkey, record) in &mut user.devices {
+            if !record.authorized || record.is_stale {
+                continue;
+            }
+            let has_matching_session = record
+                .active_session
+                .iter()
+                .chain(&record.inactive_sessions)
+                .any(|session| session.matches_sender(envelope.sender));
+            if !has_matching_session {
+                continue;
+            }
             let has_owner_binding = crate::owner_pubkey_from_device_pubkey(device_pubkey)
                 == sender_owner
-                || owner_authorized_devices.contains(&device_pubkey);
-            if !has_owner_binding || !record.authorized || record.is_stale {
+                || (roster.is_some_and(|r| r.get_device(&device_pubkey).is_some())
+                    && (sender_owner == local_owner_pubkey
+                        || sender_owner
+                            .to_nostr()
+                            .ok()
+                            .zip(device_pubkey.to_nostr().ok())
+                            .is_some_and(|(owner, device)| {
+                                verified_peer_app_keys.membership(owner, device)
+                                    == DeviceMembership::Authorized
+                            })));
+            if !has_owner_binding {
                 continue;
             }
 

@@ -4,6 +4,7 @@ import type { StorageAdapter } from "../StorageAdapter.js";
 // Bound serialized pending data per group, including space for an authenticated
 // delivery acknowledgement. Admission fails explicitly; accepted events stay.
 const MAX_PENDING_BYTES = 16 * 1024 * 1024;
+const TEXT_ENCODER = new TextEncoder();
 interface PendingDelivery { keyId: number; messageNumber: number }
 interface PendingEvent {
   outer: VerifiedEvent;
@@ -35,7 +36,7 @@ export class PendingGroupEvents {
   private size(key: string, event: PendingEvent): number {
     // Reserve the acknowledgement's maximum size up front, so a full inbox
     // can still finish delivery without needing more admission capacity.
-    return new TextEncoder().encode(key + JSON.stringify({ ...event,
+    return TEXT_ENCODER.encode(key + JSON.stringify({ ...event,
       delivered: { keyId: 0xffff_ffff, messageNumber: 0xffff_ffff } })).length;
   }
 

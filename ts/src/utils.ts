@@ -12,7 +12,8 @@ import {
   ExpirationOptions,
 } from "./types.js";
 import type { Session } from "./Session.js";
-import { extract as hkdf_extract, expand as hkdf_expand } from '@noble/hashes/hkdf';
+import { extract as hkdf_extract } from '@noble/hashes/hkdf';
+import { hmac } from '@noble/hashes/hmac';
 import { sha256 } from '@noble/hashes/sha256';
 
 const VERSION_NUMBER = 1;
@@ -56,53 +57,47 @@ export function serializeSessionState(state: SessionState): string {
 
 export function deserializeSessionState(data: string): SessionState {
   const state = JSON.parse(data);
-  
-  // Handle version 0 (legacy format)
+  let skippedKeys: SessionState['skippedKeys'];
+
   if (!state.version) {
-    const skippedKeys: SessionState['skippedKeys'] = {};
-    
-    // Migrate old skipped keys format to new structure
+    // Handle version 0 (legacy format)
+    skippedKeys = {};
     if (state.skippedMessageKeys) {
-      Object.entries(state.skippedMessageKeys).forEach(([pubKey, messageKeys]: [string, unknown]) => {
+      for (const [pubKey, messageKeys] of Object.entries(state.skippedMessageKeys)) {
         skippedKeys[pubKey] = {
           headerKeys: state.skippedHeaderKeys?.[pubKey] || [],
-          messageKeys: messageKeys as { [msgIndex: number]: Uint8Array }
+          messageKeys: messageKeys as { [msgIndex: number]: Uint8Array },
         };
-      });
+      }
     }
-    
-    return {
-      metadataPrivacyVersion: state.metadataPrivacyVersion,
-      rootKey: hexToBytes(state.rootKey),
-      theirCurrentNostrPublicKey: state.theirCurrentNostrPublicKey,
-      theirNextNostrPublicKey: state.theirNextNostrPublicKey,
-      ourCurrentNostrKey: state.ourCurrentNostrKey ? {
-        publicKey: state.ourCurrentNostrKey.publicKey,
-        privateKey: hexToBytes(state.ourCurrentNostrKey.privateKey),
-      } : undefined,
-      ourNextNostrKey: {
-        publicKey: state.ourNextNostrKey.publicKey,
-        privateKey: hexToBytes(state.ourNextNostrKey.privateKey),
-      },
-      receivingChainKey: state.receivingChainKey ? hexToBytes(state.receivingChainKey) : undefined,
-      sendingChainKey: state.sendingChainKey ? hexToBytes(state.sendingChainKey) : undefined,
-      sendingChainMessageNumber: state.sendingChainMessageNumber,
-      receivingChainMessageNumber: state.receivingChainMessageNumber,
-      previousSendingChainMessageCount: state.previousSendingChainMessageCount,
-      skippedKeys
-    };
+  } else {
+    skippedKeys = Object.fromEntries(
+      Object.entries(state.skippedKeys || {}).map(([pubKey, value]) => [
+        pubKey,
+        {
+          headerKeys: (value as { headerKeys: string[] }).headerKeys.map((hex: string) => hexToBytes(hex)),
+          messageKeys: Object.fromEntries(
+            Object.entries((value as { messageKeys: Record<string, string> }).messageKeys).map(([msgIndex, hex]) => [
+              msgIndex,
+              hexToBytes(hex as string),
+            ]),
+          ),
+        },
+      ]),
+    );
   }
-  
-  // Handle current version
+
   return {
     metadataPrivacyVersion: state.metadataPrivacyVersion,
     rootKey: hexToBytes(state.rootKey),
     theirCurrentNostrPublicKey: state.theirCurrentNostrPublicKey,
     theirNextNostrPublicKey: state.theirNextNostrPublicKey,
-    ourCurrentNostrKey: state.ourCurrentNostrKey ? {
-      publicKey: state.ourCurrentNostrKey.publicKey,
-      privateKey: hexToBytes(state.ourCurrentNostrKey.privateKey),
-    } : undefined,
+    ourCurrentNostrKey: state.ourCurrentNostrKey
+      ? {
+          publicKey: state.ourCurrentNostrKey.publicKey,
+          privateKey: hexToBytes(state.ourCurrentNostrKey.privateKey),
+        }
+      : undefined,
     ourNextNostrKey: {
       publicKey: state.ourNextNostrKey.publicKey,
       privateKey: hexToBytes(state.ourNextNostrKey.privateKey),
@@ -112,20 +107,7 @@ export function deserializeSessionState(data: string): SessionState {
     sendingChainMessageNumber: state.sendingChainMessageNumber,
     receivingChainMessageNumber: state.receivingChainMessageNumber,
     previousSendingChainMessageCount: state.previousSendingChainMessageCount,
-    skippedKeys: Object.fromEntries(
-      Object.entries(state.skippedKeys || {}).map(([pubKey, value]) => [
-        pubKey,
-        {
-          headerKeys: (value as { headerKeys: string[] }).headerKeys.map((hex: string) => hexToBytes(hex)),
-          messageKeys: Object.fromEntries(
-            Object.entries((value as { messageKeys: Record<string, string> }).messageKeys).map(([msgIndex, hex]) => [
-              msgIndex,
-              hexToBytes(hex as string)
-            ])
-          )
-        }
-      ])
-    ),
+    skippedKeys,
   };
 }
 
@@ -195,10 +177,14 @@ export async function* createEventStream(session: Session): AsyncGenerator<Rumor
 
 export function kdf(input1: Uint8Array, input2: Uint8Array = new Uint8Array(32), numOutputs: number = 1): Uint8Array[] {
   const prk = hkdf_extract(sha256, input1, input2);
-  
+  const expand = hmac.create(sha256, prk);
+  prk.fill(0);
+
   const outputs: Uint8Array[] = [];
+  const info = new Uint8Array([0, 1]);
   for (let i = 1; i <= numOutputs; i++) {
-    outputs.push(hkdf_expand(sha256, prk, new Uint8Array([i]), 32));
+    info[0] = i;
+    outputs.push((i < numOutputs ? expand.clone() : expand).update(info).digest());
   }
   return outputs;
 }

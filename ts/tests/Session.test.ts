@@ -264,4 +264,22 @@ describe("Session", () => {
     expect(aliceReply.content).toBe("Hey Alice, great to hear from you!")
     expect(aliceReply.kind).toBe(CHAT_MESSAGE_KIND)
   })
+
+  it("handles repeated ping-pong turns and rejects tampered headers without mutating state", () => {
+    const { alice, bob } = createPair()
+    for (let turn = 0; turn < 6; turn++) {
+      const aMsg = sendText(alice, `a-${turn}`).event
+      const badHeader = {
+        ...aMsg,
+        tags: aMsg.tags.map(([k, v]) => (k === "header" ? [k, v.slice(0, -2) + "AA"] : [k, v])),
+      }
+      const bobBefore = serializeSessionState(bob.state)
+      expect(bob.receiveEvent(badHeader)).toBeUndefined()
+      expect(serializeSessionState(bob.state)).toBe(bobBefore)
+      expect(deliver(bob, aMsg).content).toBe(`a-${turn}`)
+
+      const bMsg = sendText(bob, `b-${turn}`).event
+      expect(deliver(alice, bMsg).content).toBe(`b-${turn}`)
+    }
+  })
 })

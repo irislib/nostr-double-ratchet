@@ -8,12 +8,12 @@ const DOMAIN: &[u8] = b"NIP-118/responder-key-blinding/v2";
 
 /// A format marker, not authentication: callers must also verify the event.
 pub fn has_metadata_privacy_version(event: &nostr::Event) -> bool {
-    let versions = event
+    let mut versions = event
         .tags
         .iter()
-        .filter(|tag| tag.as_slice().first().is_some_and(|v| v == "v"))
-        .collect::<Vec<_>>();
-    versions.len() == 1 && versions[0].as_slice() == ["v", "2"]
+        .filter(|tag| tag.as_slice().first().map(String::as_str) == Some("v"));
+    matches!(versions.next(), Some(tag) if tag.as_slice() == ["v", "2"])
+        && versions.next().is_none()
 }
 
 fn invalid_key() -> crate::Error {

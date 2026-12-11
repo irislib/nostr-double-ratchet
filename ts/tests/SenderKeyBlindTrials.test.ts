@@ -73,3 +73,22 @@ it.each([1, 32, 33, 255, 65536])("accepts canonical NIP-44 at %i bytes and rejec
   badVersion[0] = 3;
   expect(() => senderKeyTrial(badVersion)).toThrow("Invalid sender-key NIP-44 payload");
 });
+
+it("retains the exact newest skipped-key tail across blind search boundaries and clone isolation", () => {
+  const key = new Uint8Array(32).fill(11);
+  const sender = new SenderKeyState(5, key, 0);
+  const messages = Array.from({ length: 2_502 }, (_, i) => sender.encryptToBytes("m-" + i));
+  const receiver = new SenderKeyState(5, key, 0);
+  const cloned = receiver.clone();
+
+  const plan = receiver.planDecryptBlind(messages[2_501].ciphertext);
+  expect(plan.messageNumber).toBe(2_501);
+  expect(plan.plaintext).toBe("m-2501");
+  expect(plan.nextState.skippedLen()).toBe(2_000);
+  expect(plan.nextState.hasSkippedKey(500)).toBe(false);
+  expect(plan.nextState.hasSkippedKey(501)).toBe(true);
+  expect(plan.nextState.hasSkippedKey(2_500)).toBe(true);
+  expect(plan.nextState.decryptFromBytes(501, messages[501].ciphertext)).toBe("m-501");
+  expect(plan.nextState.hasSkippedKey(501)).toBe(false);
+  expect(receiver.toJSON()).toEqual(cloned.toJSON());
+});

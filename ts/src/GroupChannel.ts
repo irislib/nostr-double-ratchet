@@ -20,6 +20,7 @@ import { type StorageAdapter } from "./StorageAdapter.js";
 import { CHAT_MESSAGE_KIND, MESSAGE_EVENT_KIND, type Rumor, type NostrPublisherOptions } from "./types.js";
 import { GroupSending } from "./group/GroupSending.js";
 import { isHex32 } from "./group/groupInternals.js";
+import { senderKeyTrial } from "./group/SenderKeyTrial.js";
 
 export type PairwiseSend = (
   recipientOwnerPubkey: string,
@@ -255,6 +256,7 @@ export class Group extends GroupSending {
         senderEventPubkey,
         parsed.isHiddenCounterMessage() ? undefined : parsed.keyId,
         outer,
+        parsed.messageNumber,
       );
       return null;
     }
@@ -272,7 +274,7 @@ export class Group extends GroupSending {
     if (pending && delivered) {
       const saved = await this.loadSenderKeyState(senderDevicePubkey, delivered.keyId);
       if (saved && saved.iterationNumber() > delivered.messageNumber &&
-          !saved.toJSON().skippedMessageKeys?.[String(delivered.messageNumber)]) {
+          !saved.hasSkippedKey(delivered.messageNumber)) {
         // Authentication and the application callback completed before the
         // consuming state write. A failed deletion must not re-decrypt forever.
         await this.pendingOuter.remove(pending.key, pending.event);
@@ -294,8 +296,14 @@ export class Group extends GroupSending {
     if (parsed.isHiddenCounterMessage()) {
       const preferred = await this.loadPreferredReceivedSenderKeyState(senderDevicePubkey);
       needsReceivedKeyHint = !preferred;
-      let plan = preferred?.planDecryptFrontier(parsed.ciphertext) ?? null;
-      if (!plan) {
+      let trial: ((key: Uint8Array) => string | null) | undefined;
+      try {
+        trial = senderKeyTrial(parsed.ciphertext);
+      } catch {
+        trial = undefined;
+      }
+      let plan = trial ? preferred?.planDecryptFrontier(parsed.ciphertext, trial) ?? null : null;
+      if (!plan && trial) {
         // A frontier miss is not an invalid message. Preserve skipped-key and
         // older-epoch recovery, probing remaining key frontiers before scanning.
         const loaded = await this.loadSenderKeyStates(senderDevicePubkey);
@@ -305,14 +313,14 @@ export class Group extends GroupSending {
         if (ordered.length > 1) {
           for (const state of ordered) {
             if (preferred && state.keyId === preferred.keyId) continue;
-            plan = state.planDecryptFrontier(parsed.ciphertext);
+            plan = state.planDecryptFrontier(parsed.ciphertext, trial);
             if (plan) break;
           }
         }
         if (!plan) {
           for (const state of ordered) {
             try {
-              plan = state.planDecryptBlind(parsed.ciphertext);
+              plan = state.planDecryptBlind(parsed.ciphertext, trial);
               break;
             } catch {
               // Try the next known sender key.
@@ -321,7 +329,7 @@ export class Group extends GroupSending {
         }
       }
       if (!plan) {
-        await this.queuePending(senderEventPubkey, undefined, outer);
+        await this.queuePending(senderEventPubkey, undefined, outer, parsed.messageNumber);
         return null;
       }
       plaintext = plan.plaintext;
@@ -334,11 +342,11 @@ export class Group extends GroupSending {
         parsed.keyId,
       );
       if (!st) {
-        await this.queuePending(senderEventPubkey, parsed.keyId, outer);
+        await this.queuePending(senderEventPubkey, parsed.keyId, outer, parsed.messageNumber);
         return null;
       }
 
-      nextState = SenderKeyState.fromJSON(st.toJSON());
+      nextState = st.clone();
       try {
         plaintext = nextState.decryptFromBytes(
           parsed.messageNumber,

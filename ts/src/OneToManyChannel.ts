@@ -49,6 +49,8 @@ export class OneToManyMessage {
  */
 export class OneToManyChannel {
   private readonly outerKind: number;
+  private cachedCoverSecret?: Uint8Array;
+  private cachedCoverKey?: Uint8Array;
 
   constructor(outerKind: number = MESSAGE_EVENT_KIND) {
     this.outerKind = outerKind;
@@ -135,18 +137,12 @@ export class OneToManyChannel {
     innerPlaintext: string,
     createdAt: number,
   ): VerifiedEvent {
-    const { messageNumber, ciphertext } =
-      senderKey.encryptToBytes(innerPlaintext);
-    const content = this.buildOuterContent(
-      senderKey.keyId,
-      messageNumber,
-      ciphertext,
-    );
+    const { ciphertext: content } = senderKey.encrypt(innerPlaintext);
 
     const template: EventTemplate = {
       kind: this.outerKind,
       content,
-      tags: [[...METADATA_PRIVACY_TAG], ["header", encryptedCoverHeader(senderEventSecretKey)]],
+      tags: [[...METADATA_PRIVACY_TAG], ["header", this.encryptedCoverHeader(senderEventSecretKey)]],
       created_at: createdAt,
     };
 
@@ -154,21 +150,33 @@ export class OneToManyChannel {
     markSharedGroupCiphertext(event.id);
     return event;
   }
+
+  private encryptedCoverHeader(senderEventSecretKey: Uint8Array): string {
+    let conversationKey = this.cachedCoverKey;
+    if (!conversationKey || !sameBytes(this.cachedCoverSecret, senderEventSecretKey)) {
+      const senderEventPubkey = getPublicKey(senderEventSecretKey);
+      conversationKey = nip44.getConversationKey(
+        senderEventSecretKey,
+        senderEventPubkey,
+      );
+      this.cachedCoverSecret = new Uint8Array(senderEventSecretKey);
+      this.cachedCoverKey = conversationKey;
+    }
+    return nip44.encrypt(COVER_HEADER_PLAINTEXT, conversationKey);
+  }
 }
 
-function encryptedCoverHeader(senderEventSecretKey: Uint8Array): string {
-  const senderEventPubkey = getPublicKey(senderEventSecretKey);
-  const conversationKey = nip44.getConversationKey(
-    senderEventSecretKey,
-    senderEventPubkey,
-  );
-  return nip44.encrypt(
-    JSON.stringify({
-      v: 1,
-      type: "sender-key-cover",
-    }),
-    conversationKey,
-  );
+const COVER_HEADER_PLAINTEXT = JSON.stringify({
+  v: 1,
+  type: "sender-key-cover",
+});
+
+function sameBytes(a: Uint8Array | undefined, b: Uint8Array): boolean {
+  if (!a || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
 }
 
 function getFirstTagValue(

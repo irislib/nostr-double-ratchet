@@ -482,3 +482,95 @@ fn snapshot_is_deterministic_for_users_devices_and_sessions() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn local_sibling_all_sessions_avoids_duplicate_once_active_is_bidirectional() -> Result<()> {
+    let alice1 = manager_device(95, 195);
+    let alice2 = manager_device(95, 196);
+    let mut alice1_manager = session_manager(&alice1);
+    let mut alice2_manager = session_manager(&alice2);
+
+    alice1_manager.apply_local_roster(roster_for(&[&alice1, &alice2], 1_800_000_900));
+    alice2_manager.apply_local_roster(roster_for(&[&alice1, &alice2], 1_800_000_900));
+
+    // Create two concurrent one-way bootstrap sessions between alice1 and alice2.
+    let alice2_invite =
+        manager_public_device_invite(&mut alice2_manager, &alice2, 100, 1_800_000_901)?;
+    let alice1_invite =
+        manager_public_device_invite(&mut alice1_manager, &alice1, 101, 1_800_000_901)?;
+    alice1_manager.observe_device_invite(alice1.owner_pubkey, alice2_invite.clone())?;
+    alice2_manager.observe_device_invite(alice2.owner_pubkey, alice1_invite)?;
+
+    let first = alice1_manager
+        .prepare_local_sibling_send(&mut context(102, 1_800_000_902), b"bootstrap-1".to_vec())?;
+    // Add a second one-way bootstrap session so alice1 has 1 active + 1 inactive sendable session.
+    let (second_session, _) = alice2_invite.accept_with_owner_context(
+        &mut context(103, 1_800_000_903),
+        alice1.device_pubkey,
+        alice1.secret_key,
+        Some(alice1.owner_pubkey),
+    )?;
+    alice1_manager.import_session_state(
+        alice1.owner_pubkey,
+        alice2.device_pubkey,
+        second_session.state,
+        UnixSeconds(1_800_000_903),
+    );
+
+    // While active is still one-way bootstrap, fan out to all sendable sessions.
+    let one_way = alice1_manager.prepare_local_sibling_send_reusing_all_sessions(
+        &mut context(104, 1_800_000_904),
+        b"while-one-way".to_vec(),
+    )?;
+    assert_eq!(
+        one_way.deliveries.len(),
+        2,
+        "unproven one-way bootstrap must still fan out across sendable sessions"
+    );
+
+    // Deliver alice1's first bootstrap and let alice2 reply so active becomes bidirectional.
+    manager_observe_invite_response(
+        &mut alice2_manager,
+        &mut context(105, 1_800_000_905),
+        &first.invite_responses[0],
+    )?;
+    let got_first = manager_receive_delivery(
+        &mut alice2_manager,
+        &mut context(106, 1_800_000_906),
+        alice1.owner_pubkey,
+        &first.deliveries[0],
+    )?
+    .expect("alice2 receives first bootstrap");
+    assert_eq!(got_first.payload, b"bootstrap-1");
+
+    let reply = alice2_manager
+        .prepare_local_sibling_send(&mut context(107, 1_800_000_907), b"ack".to_vec())?;
+    let got_reply = manager_receive_delivery(
+        &mut alice1_manager,
+        &mut context(108, 1_800_000_908),
+        alice2.owner_pubkey,
+        &reply.deliveries[0],
+    )?
+    .expect("alice1 receives bidirectional reply");
+    assert_eq!(got_reply.payload, b"ack");
+
+    // Once active is proven bidirectional, send only ONCE on the active session.
+    let bidir = alice1_manager.prepare_local_sibling_send_reusing_all_sessions(
+        &mut context(109, 1_800_000_909),
+        b"after-bidirectional".to_vec(),
+    )?;
+    assert_eq!(
+        bidir.deliveries.len(),
+        1,
+        "proven bidirectional sibling session must not duplicate on inactive sessions"
+    );
+    let got_bidir = manager_receive_delivery(
+        &mut alice2_manager,
+        &mut context(110, 1_800_000_910),
+        alice1.owner_pubkey,
+        &bidir.deliveries[0],
+    )?
+    .expect("alice2 receives single bidirectional delivery");
+    assert_eq!(got_bidir.payload, b"after-bidirectional");
+    Ok(())
+}
