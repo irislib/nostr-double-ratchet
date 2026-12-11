@@ -1,5 +1,33 @@
 # MDK and NDR under relay failures
 
+## Full matrix and multi-device delivery cleanup, December 11
+
+This campaign re-runs the full 13-scenario matrix with current Iris Chat Protocol 0.3.22 (`298bf0f3`, which includes the repair-throttling and linked-device improvements landed since November 13) and compares NDR before (`f59c91ef`, matching 0.0.181) and after (`cd01cfd4`, matching 0.0.182) removing redundant multi-device fanout and unchanged sender-key sibling broadcasts.
+
+Specifically, NDR `cd01cfd4` stops duplicating sibling payloads across inactive sessions once the active session is proven bidirectional, updates local roster sync state after self-authored metadata edits, and targets only newly added local or remote devices when distributing an unchanged sender key while keeping sibling sync on external roster divergence. Wire formats, metadata privacy boundaries, and membership checks are unchanged.
+
+| Scenario | NDR after retained/owed | MDK delivery | Nov 13 NDR KiB/send | NDR before KiB/send | NDR after KiB/send | MDK KiB/send |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| DM, one device each | 1,000/1,000 (100.00%) | 100.00% | 1.30 | 1.30 | 1.30 | 1.06 |
+| DM, two devices each | 3,000/3,000 (100.00%) | 100.00% | 4.39 | 4.39 | 4.39 | 1.08 |
+| 5 accounts × 2 devices, fixed | 9,000/9,000 (100.00%) | 100.00% | 5.09 | 3.25 | 3.10 | 1.15 |
+| 5 × 2, two sequential edits | 8,261/8,570 (96.39%) | 97.76% | 38.79 | 8.70 | 8.14 | 1.30 |
+| 10 × 1, fixed | 9,000/9,000 (100.00%) | 100.00% | 2.42 | 2.42 | 2.42 | 1.14 |
+| 10 × 1, 1,000 sends | 45,000/45,000 (100.00%) | 100.00% | 1.45 | 1.45 | 1.45 | 1.07 |
+| 10 × 2, fixed | 19,000/19,000 (100.00%) | 99.94% | 20.02 | 10.36 | 9.94 | 1.27 |
+| 10 × 1, sequential edits, harsh | 7,556/8,275 (91.31%) | 85.51% | 35.43 | 7.75 | 7.71 | 1.35 |
+| 10 × 2, sequential edits | 16,988/17,554 (96.78%) | 96.25% | 450.96 | 40.19 | 39.27 | 2.00 |
+| 10 × 2, competing edits | 14,117/17,016 (82.96%) | 78.00% | 545.24 | 45.18 | 46.11 | 2.89 |
+| 10 × 2, edits during partition | 11,548/14,906 (77.47%) | 66.11% | 374.45 | 31.01 | 30.08 | 1.98 |
+| 100 × 1, unrestricted | 9,900/9,900 (100.00%) | 100.00% | 224.37 | 224.37 | 224.37 | 3.72 |
+| 100 × 1, 64 KiB cap | 9,900/9,900 (100.00%) | 0.00% | 224.37 | 224.37 | 224.37 | 0.00 |
+
+Relative to the November 13 single-publication upgrade, the multi-device edit and stress regressions flagged below fell by **78%–92%** (`5 × 2` edits 38.79 → 8.14, `10 × 2` sequential edits 450.96 → 39.27, competing edits 545.24 → 46.11, partitioned edits 374.45 → 30.08 KiB/send), while competing-edit retention improved from 80.33% to 82.96%. MDK still uses less bandwidth in every group that forms under the relay event cap, while NDR retains more copies under the harsh sequential-edit, competing-edit, partition, and 64 KiB capped 100-account workloads.
+
+Isolating the `f59c91ef` → `cd01cfd4` NDR change on the same Iris 0.3.22 engine: published bytes fell **4.6%** in `5 × 2` fixed groups (3.25 → 3.10), **4.1%** in `10 × 2` fixed groups (10.36 → 9.94), **2.3%** in `10 × 2` sequential edits (40.19 → 39.27), and **3.0%** under partitioned edits (31.01 → 30.08), with single-device scenarios unchanged. Across two independent five-seed repetitions of `5 × 2` sequential edits (2,000 scheduled sends), published bytes fell **5.8%** (8.70 → 8.14 and 8.63 → 8.18 KiB/send; retained copies 16,572 vs 16,524 of 17,140). In the high-variance `10 × 2` competing-edits stress test, the two repetitions diverged within tie-breaker noise (45.18 → 46.11 and 47.25 → 46.35 KiB/send; pooled retained 82.27% → 82.88%). Neither build recorded a post-removal read after the sender excluded the removed account across any of the 134 runs.
+
+Separately from the relay simulator, `cd01cfd4` also includes protocol-preserving Rust and TypeScript CPU/allocation optimizations (single-HMAC dual KDF expansion, zero-allocation NIP-44 MAC prefilters, deferred state cloning, and TypeScript key/scratchpad reuse). This report only measures simulated relay traffic and virtual delivery; client CPU and memory are outside its scope. [Full before](results/2026-12-11-ndr-before.jsonl) · [Full after](results/2026-12-11-ndr-after.jsonl) · [Repeat before](results/2026-12-11-ndr-before-repeat.jsonl) · [Repeat after](results/2026-12-11-ndr-after-repeat.jsonl) · [Matching MDK](results/2026-11-13-mdk.jsonl) · [Reproduction instructions](README.md#december-11-full-matrix-comparison)
+
 ## Replayed sender keys on linked Iris devices, November 18
 
 Iris Chat Protocol 0.3.21 forwards a newly learned group sender key to the receiver's linked devices. After a rotation, replaying an already-known key used to change which chain the Rust receiver tried first. Iris interpreted that state change as a reason to forward the key again. NDR now keeps its preferred chain on replay. An older distribution that unlocks previously unreadable history can still extend the chain and trigger a forward. The change uses the existing wire format, membership checks, storage format and private sessions.

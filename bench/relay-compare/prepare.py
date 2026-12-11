@@ -47,12 +47,16 @@ def main():
     version.add_argument("--release", action="store_true", help="use the pinned 0.0.179 / 0.3.18 sources")
     version.add_argument("--control-fix", action="store_true", help="prepare the linked-device forwarding fix")
     version.add_argument("--target-repairs", action="store_true", help="use device-directed sender-key repair")
-    version.add_argument("--ndr-rev", metavar="COMMIT", help="pair an exact NDR commit with Iris Chat Protocol 0.3.21")
+    version.add_argument("--ndr-rev", metavar="COMMIT", help="pair an exact NDR commit with Iris Chat Protocol 0.3.21 (or --iris-rev)")
+    parser.add_argument("--iris-rev", metavar="COMMIT", help="override the pinned iris-chat-rs commit (use with --ndr-rev)")
     args = parser.parse_args()
-    if (args.baseline or args.release or args.control_fix or args.target_repairs or args.ndr_rev) and args.engine != "ndr":
+    if (args.baseline or args.release or args.control_fix or args.target_repairs or args.ndr_rev or args.iris_rev) and args.engine != "ndr":
         parser.error("version selection applies only to NDR")
-    if args.ndr_rev is not None and not re.fullmatch(r"[0-9a-f]{40}", args.ndr_rev):
-        parser.error("--ndr-rev requires a full lowercase Git commit hash")
+    if args.iris_rev is not None and args.ndr_rev is None:
+        parser.error("--iris-rev requires --ndr-rev")
+    for flag, rev in (("--ndr-rev", args.ndr_rev), ("--iris-rev", args.iris_rev)):
+        if rev is not None and not re.fullmatch(r"[0-9a-f]{40}", rev):
+            parser.error(f"{flag} requires a full lowercase Git commit hash")
     dest = args.output.resolve()
     dest.mkdir(parents=True, exist_ok=True)
     if any(dest.iterdir()):
@@ -76,7 +80,7 @@ def main():
     if args.target_repairs:
         ndr, iris = REPAIR_NDR, REPAIR_IRIS
     if args.ndr_rev:
-        ndr, iris = args.ndr_rev, IRIS_0_3_21
+        ndr, iris = args.ndr_rev, args.iris_rev or IRIS_0_3_21
     archive(HERE.parents[1], ndr, dest / "ndr", "rust")
     archive(os.getenv("IRIS_REPO", HERE.parents[2] / "iris-chat-rs"), iris, dest / "iris", "chat-protocol")
     shutil.copytree(HERE / "ndr", dest / "sim-ndr")

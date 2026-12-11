@@ -28,6 +28,21 @@ For the November 13 per-device baseline, prepare a separate directory with `prep
 
 `run.py` refuses to overwrite a completed result. `compare.py` accepts either directories or JSON Lines files. It checks the seed, engine, full scenario, fingerprint of the generated action and outage schedule, intended recipient count, online recipient count and accounting consistency. Cryptographic randomness, setup completion time, and per-publish network draws can still vary. Each engine experiences loss on the traffic it produces.
 
+## December 11 full-matrix comparison
+
+To reproduce the December 11 full-matrix comparison, pair `f59c91ef` (before) and `cd01cfd4` (after) with Iris Chat Protocol 0.3.22 (`298bf0f3e80d1a55a8d622fdc90af3feb71eb251`):
+
+```sh
+python3 prepare.py ndr /tmp/dec11-before \
+  --ndr-rev f59c91efe106ad851859995812866977f576f8a5 \
+  --iris-rev 298bf0f3e80d1a55a8d622fdc90af3feb71eb251
+python3 prepare.py ndr /tmp/dec11-after \
+  --ndr-rev cd01cfd4808b43058b247efa244ea75b48bf7247 \
+  --iris-rev 298bf0f3e80d1a55a8d622fdc90af3feb71eb251
+```
+
+Build both with `cargo +1.99.0 build --locked --release --features group-broadcast`, run all 13 scenarios (`direct` through `partition` on seeds 1–5 plus `large` and `cap` on seed 1) and a second repetition of `small-edits` and `race` (seeds 1–5), then compare with `compare.py AFTER BEFORE all --previous-ndr` and `compare.py AFTER results/2026-11-13-mdk.jsonl all`.
+
 ## Tracing sender-key repair
 
 To reproduce the historical-key replay comparison, pin Iris Chat Protocol 0.3.21 for both NDR revisions.
