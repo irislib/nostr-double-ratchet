@@ -58,6 +58,13 @@ impl DeviceAccess {
         })
     }
 
+    /// When this device first saw `device`. What it sends from before that is history, not
+    /// news, so an app can save it without alerting anyone.
+    #[must_use]
+    pub fn since(&self, device: &str) -> Option<u64> {
+        self.devices.get(device).map(|known| known.since)
+    }
+
     /// The earliest record this device hands to `device`, or `None` when it is not on the list.
     #[must_use]
     pub fn grants(&self, device: &str) -> Option<u64> {

@@ -63,6 +63,14 @@ export class DeviceAccess {
     return true;
   }
 
+  /**
+   * When this device first saw `device`. What it sends from before that is history, not
+   * news, so an app can save it without alerting anyone.
+   */
+  since(device: string): number | undefined {
+    return this.devices.get(device)?.since;
+  }
+
   /** The earliest record this device hands to `device`, or nothing when it is not on the list. */
   grants(device: string): number | undefined {
     const known = this.devices.get(device);

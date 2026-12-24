@@ -53,6 +53,7 @@ fn a_new_device_gets_earlier_records_only_after_a_yes() {
     assert_eq!(link.b.notes, link.a.notes);
     assert!(link.a.access.asking().is_empty() && link.a.access.declined().is_empty());
     assert!(!link.b.access.waiting());
+    assert_eq!(link.b.access.since("a"), Some(35));
 }
 
 #[test]

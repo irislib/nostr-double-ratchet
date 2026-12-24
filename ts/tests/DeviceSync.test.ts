@@ -58,6 +58,7 @@ describe("device sync", () => {
     await run(a, b);
     expect(ids(b)).toEqual(ids(a));
     expect([a.access.declined(), a.access.asking(), b.access.waiting()]).toEqual([[], [], false]);
+    expect([b.access.since("a"), b.access.since("c")]).toEqual([35, undefined]);
   });
 
   it("takes nothing from before a newcomer was seen", async () => {
