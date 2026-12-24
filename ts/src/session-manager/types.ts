@@ -18,6 +18,8 @@ export type OnEventMeta = {
   origin?: MessageOrigin
   isSelf?: boolean
   isCrossDeviceSelf?: boolean
+  /** Who the conversation is with, when another of the person's own devices said so. */
+  conversationOwnerPubkey?: string
 }
 
 export type OnEventCallback = (event: Rumor, from: string, meta?: OnEventMeta) => void
@@ -133,7 +135,7 @@ export interface NostrFacade {
 
 export interface DeviceRecordUserHooks {
   isDeviceAuthorized(deviceId: string): boolean
-  onDeviceRumor(deviceId: string, rumor: Rumor, outerEvent?: VerifiedEvent): void
+  onDeviceRumor(deviceId: string, rumor: Rumor, outerEvent?: VerifiedEvent, conversationOwner?: string): void
   onDeviceDirty(): void | Promise<void>
 }
 
@@ -158,6 +160,7 @@ export interface UserRecordManagerHooks {
     deviceId: string,
     rumor: Rumor,
     outerEvent?: VerifiedEvent,
+    conversationOwner?: string,
   ): void
   persistUserRecord(ownerPubkey: string): void | Promise<void>
 }

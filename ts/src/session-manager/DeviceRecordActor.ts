@@ -3,6 +3,7 @@ import { Invite } from "../Invite.js"
 import { Session } from "../Session.js"
 import type { VerifiedEvent } from "nostr-tools"
 import { buildTypingRumor } from "../messageBuilders.js"
+import { readOwnDeviceCopy } from "./ownDeviceCopy.js"
 import { INVITE_EVENT_KIND, type Rumor } from "../types.js"
 import {
   compareSessionPriority,
@@ -293,6 +294,7 @@ export class DeviceRecordActor implements DeviceRecordShape {
     session: Session,
     event: Rumor,
     outerEvent?: VerifiedEvent,
+    conversationOwner?: string,
   ): boolean {
     const owner = this.deps.ownerPubkey
     const isKnownInstalledSession =
@@ -309,7 +311,7 @@ export class DeviceRecordActor implements DeviceRecordShape {
     // A session that successfully decrypts a rumor is the live session, even if
     // AppKeys propagation or previous priority ordering has not caught up yet.
     this.promoteToActive(session, { force: true })
-    this.deps.user.onDeviceRumor(this.deviceId, event, outerEvent)
+    this.deps.user.onDeviceRumor(this.deviceId, event, outerEvent, conversationOwner)
     this.state = "session-ready"
     this.flushMessageQueue().catch(() => {})
     this.markDirty()
@@ -350,14 +352,19 @@ export class DeviceRecordActor implements DeviceRecordShape {
       if (failedSessions.get(session) === receiveState) continue
 
       let rumor: Rumor | undefined
+      let conversationOwner: string | undefined
       try {
-        rumor = session.receiveEvent(event)
+        rumor = session.receiveEvent(event, (text) => {
+          const copy = this.deps.ownerPubkey === this.deps.ourOwnerPubkey ? readOwnDeviceCopy(text) : undefined
+          conversationOwner = copy?.conversationOwner
+          return copy?.rumor ?? text
+        })
       } catch {
         failedSessions.set(session, receiveState)
         continue
       }
       if (!rumor) failedSessions.set(session, receiveState)
-      if (rumor && this.handleSessionRumor(session, rumor, event)) {
+      if (rumor && this.handleSessionRumor(session, rumor, event, conversationOwner)) {
         return true
       }
     }

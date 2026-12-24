@@ -6,6 +6,7 @@
 
 - Add device sync: a person's own devices compare their private histories with Negentropy and copy over what the other is missing. It is a separate Rust crate and the separate TypeScript entry point `nostr-double-ratchet/device-sync`, with the same packets, tested against each other. Records are defined by the app; transport, storage and time are plugged in, and packets may be lost, repeated or reordered.
 - A newly listed device receives earlier history only after a yes on the device that has it, and cannot insert records from before it was first seen.
+- Fix messages written on a phone never appearing in the same person's browser: the TypeScript engine now reads the envelope that the native engine puts around copies for a person's other devices. Such an envelope counts only when it comes from one of the person's own devices; `meta.conversationOwnerPubkey` names the conversation.
 - Add `sendToOwnDevice` to `SessionManager` and `NdrRuntime`: delivers a rumor to one of the person's other devices and to no other, and keeps nothing for a device that cannot be reached.
 
 ## TypeScript 0.0.191 - 2026-12-11

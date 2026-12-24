@@ -355,7 +355,7 @@ export class Session {
   }
 
 
-  receiveEvent(e: VerifiedEvent): Rumor | undefined {
+  receiveEvent(e: VerifiedEvent, unwrap: (text: string) => string = (text) => text): Rumor | undefined {
     if (this.state.metadataPrivacyVersion !== METADATA_PRIVACY_VERSION || !hasMetadataPrivacyVersion(e)) return undefined;
 
     let header: Header;
@@ -388,7 +388,7 @@ export class Session {
       }
 
       const text = this.ratchetDecrypt(header, e.content, e.pubkey);
-      const innerEvent = parseInnerRumor(text);
+      const innerEvent = parseInnerRumor(unwrap(text));
 
       this.internalSubscriptions.forEach(callback => callback(innerEvent, e));
       return innerEvent

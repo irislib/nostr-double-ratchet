@@ -39,8 +39,8 @@ export abstract class SessionManagerRecords extends SessionManagerCore {
           removeDelegateMapping: (deviceId) => {
             this.delegateToOwner.delete(deviceId);
           },
-          handleDeviceRumor: (ownerPubkey, deviceId, rumor, outerEvent) => {
-            this.handleDeviceRumor(ownerPubkey, deviceId, rumor, outerEvent);
+          handleDeviceRumor: (ownerPubkey, deviceId, rumor, outerEvent, conversationOwner) => {
+            this.handleDeviceRumor(ownerPubkey, deviceId, rumor, outerEvent, conversationOwner);
           },
           persistUserRecord: (ownerPubkey) => {
             const persisted = this.storeUserRecord(ownerPubkey);
@@ -65,6 +65,7 @@ export abstract class SessionManagerRecords extends SessionManagerCore {
     deviceId: string,
     event: Rumor,
     outerEvent?: VerifiedEvent,
+    conversationOwner?: string,
   ): void {
     const userRecord = this.userRecords.get(ownerPubkey);
     const knownDevice =
@@ -98,6 +99,7 @@ export abstract class SessionManagerRecords extends SessionManagerCore {
       origin,
       isSelf: isSelfOrigin(origin),
       isCrossDeviceSelf: isCrossDeviceSelfOrigin(origin),
+      ...(conversationOwner ? { conversationOwnerPubkey: conversationOwner } : {}),
     };
 
     if (this.durableSessionEvents.handles(event.kind) && userRecord) {

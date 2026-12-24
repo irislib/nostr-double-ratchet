@@ -293,8 +293,9 @@ export class UserRecordActor implements UserRecordShape {
     deviceId: string,
     rumor: Rumor,
     outerEvent?: VerifiedEvent,
+    conversationOwner?: string,
   ): void {
-    this.deps.manager.handleDeviceRumor(this.publicKey, deviceId, rumor, outerEvent)
+    this.deps.manager.handleDeviceRumor(this.publicKey, deviceId, rumor, outerEvent, conversationOwner)
   }
 
   async onDeviceDirty(): Promise<void> {
