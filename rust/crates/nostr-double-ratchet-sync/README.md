@@ -29,7 +29,8 @@ who should read what came before. `DeviceAccess` keeps that decision:
 
 - A device may ask for records from the moment this device first saw it.
 - Earlier records need a yes on the device that has them. `asking()` lists the
-  devices to ask the person about.
+  devices to ask the person about, `declined()` the ones they may still change their
+  mind on. On the new device `waiting()` says that no yes has arrived yet.
 - A device also takes nothing from before that moment from a newcomer, so a stolen
   key cannot rewrite old conversations.
 

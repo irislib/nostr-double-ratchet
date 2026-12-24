@@ -19,6 +19,10 @@ struct Known {
     /// It has said hello, so it runs this app and can use an answer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     heard: bool,
+    /// It lets this device read everything it has.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    open: bool,
+    /// The person's answer about sending it what came before `since`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     shared: Option<bool>,
 }
@@ -35,17 +39,23 @@ impl DeviceAccess {
                 since: now,
                 earlier: empty,
                 heard: false,
+                open: false,
                 shared: None,
             });
         }
         *self != before
     }
 
-    /// The device said hello. Returns whether that is news.
-    pub fn heard(&mut self, device: &str) -> bool {
-        self.devices
-            .get_mut(device)
-            .is_some_and(|known| !std::mem::replace(&mut known.heard, true))
+    /// The device said hello and lets this one ask for records from `since` on.
+    /// Returns whether anything changed.
+    pub fn heard(&mut self, device: &str, since: u64) -> bool {
+        let open = since == 0;
+        self.devices.get_mut(device).is_some_and(|known| {
+            let news = !known.heard || known.open != open;
+            known.heard = true;
+            known.open = open;
+            news
+        })
     }
 
     /// The earliest record this device hands to `device`, or `None` when it is not on the list.
@@ -78,14 +88,23 @@ impl DeviceAccess {
             .collect()
     }
 
-    /// Devices that were here before this one, so earlier history can come from them.
+    /// Devices that were refused earlier history. The person may still change their mind.
     #[must_use]
-    pub fn earlier(&self) -> Vec<&str> {
+    pub fn declined(&self) -> Vec<&str> {
         self.devices
             .iter()
-            .filter(|(_, known)| known.earlier)
+            .filter(|(_, known)| known.shared == Some(false))
             .map(|(device, _)| device.as_str())
             .collect()
+    }
+
+    /// Whether earlier history is still to come: another device was here before this one,
+    /// and none of those has opened its history yet.
+    #[must_use]
+    pub fn waiting(&self) -> bool {
+        let mut earlier = self.devices.values().filter(|known| known.earlier);
+        let some = earlier.clone().next().is_some();
+        some && earlier.all(|known| !known.open)
     }
 
     /// The person's answer. Returns whether the device is on the list.

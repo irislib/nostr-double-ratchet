@@ -111,8 +111,8 @@ impl Device {
         self.sync.hello(&shelf, device, ask)
     }
     pub fn receive(&mut self, from: &str, packet: Packet, now: u64) -> Vec<Packet> {
-        if matches!(packet, Packet::Hello { .. }) {
-            self.access.heard(from);
+        if let Packet::Hello { since, .. } = &packet {
+            self.access.heard(from, *since);
         }
         let mut shelf = Shelf {
             notes: &mut self.notes,

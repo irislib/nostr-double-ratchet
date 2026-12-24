@@ -49,7 +49,7 @@ export class Device {
   async receive(from: string, text: string): Promise<void> {
     const packet = parseDeviceSyncPacket(text);
     if (!packet) throw new Error(`A device sent something it would not read: ${text.slice(0, 200)}`);
-    if (packet.type === "hello") this.access.heard(from);
+    if (packet.type === "hello") this.access.heard(from, packet.since);
     await this.sync.receive(from, packet);
   }
 

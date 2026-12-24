@@ -5,6 +5,9 @@ interface Known {
   earlier?: true;
   /** It has said hello, so it runs this app and can use an answer. */
   heard?: true;
+  /** It lets this device read everything it has. */
+  open?: true;
+  /** The person's answer about sending it what came before `since`. */
   shared?: boolean;
 }
 export interface DeviceAccessData { devices?: Record<string, Known> }
@@ -47,11 +50,16 @@ export class DeviceAccess {
     return changed;
   }
 
-  /** The device said hello. Returns whether that is news. */
-  heard(device: string): boolean {
-    const known = this.devices.get(device);
-    if (!known || known.heard) return false;
+  /**
+   * The device said hello and lets this one ask for records from `since` on.
+   * Returns whether anything changed.
+   */
+  heard(device: string, since: number): boolean {
+    const known = this.devices.get(device), open = since === 0;
+    if (!known || known.heard && !!known.open === open) return false;
     known.heard = true;
+    if (open) known.open = true;
+    else delete known.open;
     return true;
   }
 
@@ -77,9 +85,18 @@ export class DeviceAccess {
       .map(([device, known]) => ({ device, since: known.since }));
   }
 
-  /** Devices that were here before this one, so earlier history can come from them. */
-  earlier(): string[] {
-    return [...this.devices].filter(([, known]) => known.earlier).map(([device]) => device);
+  /** Devices that were refused earlier history. The person may still change their mind. */
+  declined(): string[] {
+    return [...this.devices].filter(([, known]) => known.shared === false).map(([device]) => device);
+  }
+
+  /**
+   * Whether earlier history is still to come: another device was here before this one,
+   * and none of those has opened its history yet.
+   */
+  waiting(): boolean {
+    const earlier = [...this.devices.values()].filter(known => known.earlier);
+    return earlier.length > 0 && earlier.every(known => !known.open);
   }
 
   /** The person's answer. Returns whether the device is on the list. */

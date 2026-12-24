@@ -50,11 +50,14 @@ describe("device sync", () => {
     expect(b.times).toEqual(range(35, 40));
     expect(a.access.asking()).toEqual([{ device: "b", since: 35 }]);
     expect(b.access.asking()).toEqual([]);
-    expect(b.access.earlier()).toEqual(["a"]);
+    expect([a.access.waiting(), b.access.waiting()]).toEqual([false, true]);
+    a.access.answer("b", false);
+    expect(a.access.declined()).toEqual(["b"]);
     a.access.answer("b", true);
     await a.sync.hello("b");
     await run(a, b);
     expect(ids(b)).toEqual(ids(a));
+    expect([a.access.declined(), a.access.asking(), b.access.waiting()]).toEqual([[], [], false]);
   });
 
   it("takes nothing from before a newcomer was seen", async () => {
@@ -165,11 +168,11 @@ describe("device sync", () => {
     const fresh = new DeviceAccess();
     fresh.follow([], true, 10);
     expect(fresh.follow(["old"], true, 20)).toBe(true);
-    fresh.heard("old");
-    expect([fresh.earlier(), fresh.accepts("old"), fresh.asking()]).toEqual([["old"], 0, []]);
+    fresh.heard("old", 20);
+    expect([fresh.waiting(), fresh.accepts("old"), fresh.asking()]).toEqual([true, 0, []]);
     // Once it has something of its own, whoever comes next is the newcomer.
     fresh.follow(["old", "next"], false, 30);
-    expect([fresh.accepts("next"), fresh.earlier()]).toEqual([30, ["old"]]);
+    expect(fresh.accepts("next")).toBe(30);
   });
 
   it("keeps answers across a restart and forgets a device that left", () => {
@@ -177,7 +180,7 @@ describe("device sync", () => {
     expect(access.follow(["b", "c"], false, 10)).toBe(true);
     expect(access.follow(["b", "c"], false, 20)).toBe(false);
     expect(access.asking()).toEqual([]);
-    expect([access.heard("b"), access.heard("b")]).toEqual([true, false]);
+    expect([access.heard("b", 5), access.heard("b", 6)]).toEqual([true, false]);
     expect(access.answer("b", false)).toBe(true);
     access = new DeviceAccess(JSON.parse(JSON.stringify(access.data)));
     expect([access.grants("b"), access.accepts("b"), access.asking()]).toEqual([10, 10, []]);

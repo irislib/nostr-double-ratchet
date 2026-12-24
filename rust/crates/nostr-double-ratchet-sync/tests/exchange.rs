@@ -45,10 +45,14 @@ fn a_new_device_gets_earlier_records_only_after_a_yes() {
         link.b.access.asking().is_empty(),
         "the newcomer has nobody to ask about"
     );
+    assert!(link.b.access.waiting() && !link.a.access.waiting());
+    assert!(link.a.access.answer("b", false));
+    assert_eq!(link.a.access.declined(), ["b"]);
     assert!(link.a.access.answer("b", true));
     link.hello(1_100);
     assert_eq!(link.b.notes, link.a.notes);
-    assert!(link.a.access.asking().is_empty());
+    assert!(link.a.access.asking().is_empty() && link.a.access.declined().is_empty());
+    assert!(!link.b.access.waiting());
 }
 
 #[test]
@@ -56,18 +60,12 @@ fn a_new_device_that_first_saw_nobody_still_takes_history_from_the_older_one() {
     let mut fresh = DeviceAccess::default();
     fresh.follow(&[], true, 10);
     assert!(fresh.follow(&["old".into()], true, 20));
-    assert_eq!(
-        (fresh.earlier(), fresh.accepts("old")),
-        (vec!["old"], Some(0))
-    );
-    fresh.heard("old");
-    assert!(fresh.asking().is_empty());
+    assert!(fresh.waiting() && fresh.accepts("old") == Some(0));
+    fresh.heard("old", 20);
+    assert!(fresh.waiting() && fresh.asking().is_empty());
     // Once it has something of its own, whoever comes next is the newcomer.
     fresh.follow(&["old".into(), "next".into()], false, 30);
-    assert_eq!(
-        (fresh.accepts("next"), fresh.earlier()),
-        (Some(30), vec!["old"])
-    );
+    assert_eq!(fresh.accepts("next"), Some(30));
 }
 
 #[test]
@@ -212,7 +210,7 @@ fn answers_survive_a_restart_and_leave_with_the_device() {
         access.asking().is_empty(),
         "a device that never said hello may not even run this app"
     );
-    assert!(access.heard("b") && !access.heard("b"));
+    assert!(access.heard("b", 5) && !access.heard("b", 6));
     assert!(access.answer("b", false));
     assert_eq!(access.grants("b"), Some(10));
     let saved = serde_json::to_string(&access).unwrap();
