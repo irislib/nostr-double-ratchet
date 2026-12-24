@@ -16,9 +16,9 @@ struct Known {
     /// This device had nothing yet, so the other one is where the history comes from.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     earlier: bool,
-    /// It has said hello, so it runs this app and can use an answer.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    heard: bool,
+    /// When it wrote its latest hello. With one, it runs this app and can use an answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    heard: Option<u64>,
     /// It lets this device read everything it has.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     open: bool,
@@ -38,7 +38,7 @@ impl DeviceAccess {
             self.devices.entry(device.clone()).or_insert(Known {
                 since: now,
                 earlier: empty,
-                heard: false,
+                heard: None,
                 open: false,
                 shared: None,
             });
@@ -46,15 +46,18 @@ impl DeviceAccess {
         *self != before
     }
 
-    /// The device said hello and lets this one ask for records from `since` on.
-    /// Returns whether anything changed.
-    pub fn heard(&mut self, device: &str, since: u64) -> bool {
-        let open = since == 0;
+    /// The device said hello at `at`, in milliseconds by its own clock, and lets this one ask
+    /// for records from `since` on. Messages can overtake each other: on `false` the hello is
+    /// older than the last one, or not from a listed device, and must not be handled.
+    #[must_use]
+    pub fn heard(&mut self, device: &str, since: u64, at: u64) -> bool {
         self.devices.get_mut(device).is_some_and(|known| {
-            let news = !known.heard || known.open != open;
-            known.heard = true;
-            known.open = open;
-            news
+            let current = known.heard.is_none_or(|last| at >= last);
+            if current {
+                known.heard = Some(at);
+                known.open = since == 0;
+            }
+            current
         })
     }
 
@@ -90,7 +93,7 @@ impl DeviceAccess {
     pub fn asking(&self) -> Vec<(&str, u64)> {
         self.devices
             .iter()
-            .filter(|(_, known)| known.heard && !known.earlier && known.shared.is_none())
+            .filter(|(_, known)| known.heard.is_some() && !known.earlier && known.shared.is_none())
             .map(|(device, known)| (device.as_str(), known.since))
             .collect()
     }

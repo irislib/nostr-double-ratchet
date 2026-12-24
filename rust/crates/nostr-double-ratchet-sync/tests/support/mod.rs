@@ -18,6 +18,7 @@ pub struct Device {
     pub removed: BTreeSet<String>,
     /// This device deletes notes from before this time.
     pub keeps_from: u64,
+    hellos: u64,
     pub sync: DeviceSync,
 }
 
@@ -89,6 +90,7 @@ impl Device {
             access,
             removed: BTreeSet::new(),
             keeps_from: 0,
+            hellos: 0,
             sync: DeviceSync::new(["notes"], limits),
         }
     }
@@ -112,7 +114,8 @@ impl Device {
     }
     pub fn receive(&mut self, from: &str, packet: Packet, now: u64) -> Vec<Packet> {
         if let Packet::Hello { since, .. } = &packet {
-            self.access.heard(from, *since);
+            self.hellos += 1;
+            assert!(self.access.heard(from, *since, self.hellos));
         }
         let mut shelf = Shelf {
             notes: &mut self.notes,

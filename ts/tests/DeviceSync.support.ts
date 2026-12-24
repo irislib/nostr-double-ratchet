@@ -18,6 +18,7 @@ export class Device {
   keepsFrom = 0;
   outbox: string[] = [];
   now = 0;
+  private hellos = 0;
   sync: DeviceSync;
 
   constructor(other: string, times: number[], limits: Partial<DeviceSyncLimits> = {}) {
@@ -49,7 +50,7 @@ export class Device {
   async receive(from: string, text: string): Promise<void> {
     const packet = parseDeviceSyncPacket(text);
     if (!packet) throw new Error(`A device sent something it would not read: ${text.slice(0, 200)}`);
-    if (packet.type === "hello") this.access.heard(from, packet.since);
+    if (packet.type === "hello" && !this.access.heard(from, packet.since, ++this.hellos)) throw new Error("Unheard");
     await this.sync.receive(from, packet);
   }
 

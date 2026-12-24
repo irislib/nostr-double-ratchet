@@ -17,9 +17,17 @@ It has no network, storage or clock. An app plugs in three things:
 ```rust,ignore
 let mut sync = DeviceSync::new(["orders", "chats"], Limits::default());
 send(device, sync.hello(&host, device, true));          // on start, after a break
+if let Packet::Hello { since, .. } = &packet {          // written_at: milliseconds
+    if !access.heard(device, *since, written_at) { return }
+}
 for packet in sync.receive(&mut host, device, packet, now) { send(device, packet) }
 for (device, packet) in sync.poll(&mut host, now) { send(&device, packet) }
 ```
+
+A hello carries what the sender allows at that moment, so an old one must not undo a
+newer one. Put the time it was written into the message around it and let
+`DeviceAccess::heard` turn away what was overtaken. If packets wait in a queue before
+they are sent, drop a waiting hello when you say a new one.
 
 ## Who may get earlier history
 

@@ -62,11 +62,23 @@ fn a_new_device_that_first_saw_nobody_still_takes_history_from_the_older_one() {
     fresh.follow(&[], true, 10);
     assert!(fresh.follow(&["old".into()], true, 20));
     assert!(fresh.waiting() && fresh.accepts("old") == Some(0));
-    fresh.heard("old", 20);
+    assert!(fresh.heard("old", 20, 1));
     assert!(fresh.waiting() && fresh.asking().is_empty());
     // Once it has something of its own, whoever comes next is the newcomer.
     fresh.follow(&["old".into(), "next".into()], false, 30);
     assert_eq!(fresh.accepts("next"), Some(30));
+}
+
+#[test]
+fn a_hello_that_was_overtaken_does_not_take_a_yes_back() {
+    let mut fresh = DeviceAccess::default();
+    fresh.follow(&["old".into()], true, 20);
+    assert!(fresh.heard("old", 0, 2_000) && !fresh.waiting());
+    let saved = serde_json::to_string(&fresh).unwrap();
+    let mut fresh: DeviceAccess = serde_json::from_str(&saved).unwrap();
+    assert!(!fresh.heard("old", 20, 1_989), "written before the yes");
+    assert!(!fresh.waiting());
+    assert!(fresh.heard("old", 20, 2_001) && fresh.waiting());
 }
 
 #[test]
@@ -211,7 +223,7 @@ fn answers_survive_a_restart_and_leave_with_the_device() {
         access.asking().is_empty(),
         "a device that never said hello may not even run this app"
     );
-    assert!(access.heard("b", 5) && !access.heard("b", 6));
+    assert!(access.heard("b", 5, 100) && !access.heard("d", 5, 100));
     assert!(access.answer("b", false));
     assert_eq!(access.grants("b"), Some(10));
     let saved = serde_json::to_string(&access).unwrap();

@@ -170,11 +170,21 @@ describe("device sync", () => {
     const fresh = new DeviceAccess();
     fresh.follow([], true, 10);
     expect(fresh.follow(["old"], true, 20)).toBe(true);
-    fresh.heard("old", 20);
+    expect(fresh.heard("old", 20, 1)).toBe(true);
     expect([fresh.waiting(), fresh.accepts("old"), fresh.asking()]).toEqual([true, 0, []]);
     // Once it has something of its own, whoever comes next is the newcomer.
     fresh.follow(["old", "next"], false, 30);
     expect(fresh.accepts("next")).toBe(30);
+  });
+
+  it("does not take a yes back for a hello that was overtaken", () => {
+    let fresh = new DeviceAccess();
+    fresh.follow(["old"], true, 20);
+    expect([fresh.heard("old", 0, 2_000), fresh.waiting()]).toEqual([true, false]);
+    fresh = new DeviceAccess(JSON.parse(JSON.stringify(fresh.data)));
+    // Written before the yes.
+    expect([fresh.heard("old", 20, 1_989), fresh.waiting()]).toEqual([false, false]);
+    expect([fresh.heard("old", 20, 2_001), fresh.waiting()]).toEqual([true, true]);
   });
 
   it("keeps answers across a restart and forgets a device that left", () => {
@@ -182,7 +192,7 @@ describe("device sync", () => {
     expect(access.follow(["b", "c"], false, 10)).toBe(true);
     expect(access.follow(["b", "c"], false, 20)).toBe(false);
     expect(access.asking()).toEqual([]);
-    expect([access.heard("b", 5), access.heard("b", 6)]).toEqual([true, false]);
+    expect([access.heard("b", 5, 100), access.heard("d", 5, 100)]).toEqual([true, false]);
     expect(access.answer("b", false)).toBe(true);
     access = new DeviceAccess(JSON.parse(JSON.stringify(access.data)));
     expect([access.grants("b"), access.accepts("b"), access.asking()]).toEqual([10, 10, []]);

@@ -3,8 +3,8 @@ interface Known {
   since: number;
   /** This device had nothing yet, so the other one is where the history comes from. */
   earlier?: true;
-  /** It has said hello, so it runs this app and can use an answer. */
-  heard?: true;
+  /** When it wrote its latest hello. With one, it runs this app and can use an answer. */
+  heard?: number;
   /** It lets this device read everything it has. */
   open?: true;
   /** The person's answer about sending it what came before `since`. */
@@ -51,14 +51,15 @@ export class DeviceAccess {
   }
 
   /**
-   * The device said hello and lets this one ask for records from `since` on.
-   * Returns whether anything changed.
+   * The device said hello at `at`, in milliseconds by its own clock, and lets this one ask
+   * for records from `since` on. Messages can overtake each other: on `false` the hello is
+   * older than the last one, or not from a listed device, and must not be handled.
    */
-  heard(device: string, since: number): boolean {
-    const known = this.devices.get(device), open = since === 0;
-    if (!known || known.heard && !!known.open === open) return false;
-    known.heard = true;
-    if (open) known.open = true;
+  heard(device: string, since: number, at: number): boolean {
+    const known = this.devices.get(device);
+    if (!known || known.heard !== undefined && at < known.heard) return false;
+    known.heard = at;
+    if (since === 0) known.open = true;
     else delete known.open;
     return true;
   }
@@ -89,7 +90,7 @@ export class DeviceAccess {
    */
   asking(): { device: string; since: number }[] {
     return [...this.devices]
-      .filter(([, known]) => known.heard && !known.earlier && known.shared === undefined)
+      .filter(([, known]) => known.heard !== undefined && !known.earlier && known.shared === undefined)
       .map(([device, known]) => ({ device, since: known.since }));
   }
 
