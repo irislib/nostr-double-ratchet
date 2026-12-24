@@ -16,6 +16,8 @@ pub struct Device {
     pub notes: BTreeMap<String, Value>,
     pub access: DeviceAccess,
     pub removed: BTreeSet<String>,
+    /// This device deletes notes from before this time.
+    pub keeps_from: u64,
     pub sync: DeviceSync,
 }
 
@@ -24,6 +26,7 @@ struct Shelf<'a> {
     notes: &'a mut BTreeMap<String, Value>,
     access: &'a DeviceAccess,
     removed: &'a BTreeSet<String>,
+    keeps_from: u64,
 }
 
 impl Host for Shelf<'_> {
@@ -33,8 +36,9 @@ impl Host for Shelf<'_> {
     fn grants(&self, device: &str) -> u64 {
         self.access.grants(device).unwrap_or(u64::MAX >> 11)
     }
-    fn accepts(&self, device: &str) -> u64 {
-        self.access.accepts(device).unwrap_or(u64::MAX >> 11)
+    fn accepts(&self, device: &str, _: &str) -> u64 {
+        let access = self.access.accepts(device).unwrap_or(u64::MAX >> 11);
+        access.max(self.keeps_from)
     }
     fn list(&self, _: &str, scope: &str, window: Window) -> Vec<Entry> {
         assert_eq!(scope, "notes");
@@ -84,6 +88,7 @@ impl Device {
             notes: times.map(|at| note(at, &format!("note {at}"))).collect(),
             access,
             removed: BTreeSet::new(),
+            keeps_from: 0,
             sync: DeviceSync::new(["notes"], limits),
         }
     }
@@ -101,6 +106,7 @@ impl Device {
             notes: &mut self.notes,
             access: &self.access,
             removed: &self.removed,
+            keeps_from: self.keeps_from,
         };
         self.sync.hello(&shelf, device, ask)
     }
@@ -112,6 +118,7 @@ impl Device {
             notes: &mut self.notes,
             access: &self.access,
             removed: &self.removed,
+            keeps_from: self.keeps_from,
         };
         self.sync.receive(&mut shelf, from, packet, now)
     }
@@ -120,6 +127,7 @@ impl Device {
             notes: &mut self.notes,
             access: &self.access,
             removed: &self.removed,
+            keeps_from: self.keeps_from,
         };
         self.sync
             .poll(&mut shelf, now)
@@ -136,7 +144,7 @@ impl Host for Device {
     fn grants(&self, device: &str) -> u64 {
         self.access.grants(device).unwrap_or(0)
     }
-    fn accepts(&self, device: &str) -> u64 {
+    fn accepts(&self, device: &str, _: &str) -> u64 {
         self.access.accepts(device).unwrap_or(0)
     }
     fn list(&self, _: &str, _: &str, _: Window) -> Vec<Entry> {

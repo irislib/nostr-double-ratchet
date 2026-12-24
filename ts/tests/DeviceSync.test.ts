@@ -128,6 +128,18 @@ describe("device sync", () => {
     expect(b.sync.outcome("a", "notes")).toMatchObject({ running: false, complete: false });
   });
 
+  it("is not sent what it no longer keeps", async () => {
+    const a = new Device("b", range(0, 60)), b = new Device("a", range(40, 50));
+    b.keepsFrom = 40;
+    for (const [time, received] of [[1000, 10], [2000, 0]]) {
+      at(time, a, b);
+      await a.sync.hello("b", false);
+      await run(a, b);
+      expect(b.times).toEqual(range(40, 60));
+      expect(b.sync.outcome("a", "notes")).toMatchObject({ received, complete: true });
+    }
+  });
+
   it("refuses records nobody asked for", async () => {
     const b = new Device("a", []);
     at(1000, b);

@@ -13,8 +13,9 @@ pub trait Host {
     fn authorized(&self, device: &str) -> bool;
     /// The earliest record this device may ask for.
     fn grants(&self, device: &str) -> u64;
-    /// The earliest record to take from this device.
-    fn accepts(&self, device: &str) -> u64;
+    /// The earliest record to take from this device. Raise it for a scope that this device
+    /// keeps for a limited time, so that what it deleted is not sent again.
+    fn accepts(&self, device: &str, scope: &str) -> u64;
     fn list(&self, device: &str, scope: &str, window: Window) -> Vec<Entry>;
     /// The records behind `ids`; leaving one out withholds it.
     fn load(&self, device: &str, scope: &str, ids: &[String]) -> Vec<Value>;
@@ -166,9 +167,9 @@ impl DeviceSync {
                 if ask {
                     out.push(self.hello(host, device, false));
                 }
-                let since = since.max(host.accepts(device));
                 for scope in self.scopes.clone() {
                     if scopes.contains(&scope) {
+                        let since = since.max(host.accepts(device, &scope));
                         out.extend(self.ask(host, device, &scope, since, now));
                     }
                 }
@@ -574,7 +575,7 @@ impl DeviceSync {
         if !requested.iter().all(|id| state.requested.contains(id)) {
             return Vec::new();
         }
-        let floor = state.window.since.max(host.accepts(device));
+        let floor = state.window.since.max(host.accepts(device, &key.1));
         let window = Window {
             since: floor,
             until: state.window.until,

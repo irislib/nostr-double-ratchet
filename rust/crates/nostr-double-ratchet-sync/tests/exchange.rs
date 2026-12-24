@@ -4,6 +4,18 @@ use nostr_double_ratchet_sync::{DeviceAccess, Host, Limits, Packet};
 use support::{note, Device, Link};
 
 #[test]
+fn a_device_is_not_sent_what_it_no_longer_keeps() {
+    let mut link = Link::new(Device::new("a", 0..60), Device::new("b", 40..50));
+    link.b.keeps_from = 40;
+    for (now, received) in [(1_000, 10), (2_000, 0)] {
+        link.hello(now);
+        assert_eq!(link.b.times(), (40..60).collect::<Vec<_>>());
+        let from_a = link.b.sync.outcome("a", "notes");
+        assert_eq!((from_a.received, from_a.complete), (received, true));
+    }
+}
+
+#[test]
 fn each_device_ends_up_with_what_the_other_had() {
     let mut link = Link::new(Device::new("a", 0..70), Device::new("b", 60..90));
     link.hello(1_000);

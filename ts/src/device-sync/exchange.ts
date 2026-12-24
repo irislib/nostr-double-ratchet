@@ -28,8 +28,9 @@ export interface DeviceSyncHost {
   authorized(device: string): boolean;
   /** The earliest record this device may ask for. */
   grants(device: string): number;
-  /** The earliest record to take from this device. */
-  accepts(device: string): number;
+  /** The earliest record to take from this device. Raise it for a scope that this device
+   * keeps for a limited time, so that what it deleted is not sent again. */
+  accepts(device: string, scope: string): number;
   list(device: string, scope: string, window: DeviceSyncWindow): Maybe<DeviceSyncEntry[]>;
   /** The records behind `ids`; leaving one out withholds it. */
   load(device: string, scope: string, ids: string[]): Maybe<unknown[]>;
@@ -144,9 +145,9 @@ export class DeviceSync {
       switch (packet.type) {
         case "hello": {
           if (packet.ask) await this.greet(device, false);
-          const since = Math.max(packet.since, this.host.accepts(device));
           for (const scope of this.scopes) {
-            if (packet.scopes.includes(scope)) await this.ask(device, scope, since);
+            if (!packet.scopes.includes(scope)) continue;
+            await this.ask(device, scope, Math.max(packet.since, this.host.accepts(device, scope)));
           }
           return;
         }
@@ -351,7 +352,7 @@ export class DeviceSync {
   private async take(device: string, session: string, received: unknown[], requested: string[]): Promise<void> {
     const state = find(this.asking, device, session);
     if (!state || requested.some((id) => !state.requested.has(id))) return;
-    const window = { since: Math.max(state.since, this.host.accepts(device)), until: state.until };
+    const window = { since: Math.max(state.since, this.host.accepts(device, state.scope)), until: state.until };
     const open = new Set(requested), records: unknown[] = [];
     for (const record of received) {
       const entry = await this.host.identify(state.scope, record);
