@@ -330,6 +330,7 @@ when the app needs AppKeys, multiple devices, sibling sync, or groups.
 
 - `ts/`: TypeScript library
 - `rust/crates/nostr-double-ratchet/`: Rust library with sessions, groups, AppKeys fact events, and event wire helpers
+- `rust/crates/nostr-double-ratchet-sync/` and `ts/src/device-sync/`: compare and copy private history between a person's own devices
 - `rust/crates/nostr-double-ratchet-pairwise-codec/`: strict pairwise inner-rumor codec
 - `rust/crates/nostr-double-ratchet-pairwise/`: durable single-device pairwise runtime
 - `rust/crates/ndr-pairwise-ffi/`: UniFFI bindings for the pairwise runtime

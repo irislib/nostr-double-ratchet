@@ -8,6 +8,7 @@ Rust implementation and tooling for Double Ratchet messaging on Nostr.
 |-------|-------------|
 | [nostr-double-ratchet](./crates/nostr-double-ratchet) | Sessions, invites, groups, AppKeys fact events, and event wire helpers |
 | [nostr-double-ratchet-pairwise-codec](./crates/nostr-double-ratchet-pairwise-codec) | Pairwise group payload codec |
+| [nostr-double-ratchet-sync](./crates/nostr-double-ratchet-sync) | Fills in what a person's own devices are missing from each other |
 
 ## Security Properties (Rust Stack)
 

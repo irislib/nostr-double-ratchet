@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { finalizeEvent, generateSecretKey, getPublicKey, type VerifiedEvent } from "nostr-tools";
+import { finalizeEvent, generateSecretKey, getEventHash, getPublicKey, type VerifiedEvent } from "nostr-tools";
 import { AppKeys } from "../src/AppKeys.js";
 import { Group, createGroupData } from "../src/Group.js";
 import { SessionManager } from "../src/SessionManager.js";
@@ -101,5 +101,37 @@ it("queues only the proven writer, delivers after restart and stops after device
     expect(await manager.queued(reader)).toEqual([]);
     expect(await manager.sendGroupRepairToDevice(reader,sibling,rumor)).toBe(true);
     expect((await manager.queued(sibling)).map(entry => entry.event.id)).toEqual([rumor.id]);
+  } finally { manager.close(); }
+});
+
+it("reaches one own device only and keeps nothing for a device it cannot reach", async () => {
+  const ownerKey = generateSecretKey(), owner = getPublicKey(ownerKey);
+  const phone = key(), tablet = key(), stranger = key();
+  const events: VerifiedEvent[] = [];
+  const invites = {ephemeralKeypair:generateEphemeralKeypair(),sharedSecret:generateSharedSecret()};
+  const manager = new RepairSender(owner,ownerKey,owner,()=>()=>{},async event=>{
+    events.push(event as VerifiedEvent); return event as VerifiedEvent;
+  },owner,invites,new InMemoryStorageAdapter());
+  try {
+    await manager.init();
+    const wire = {kind:10449,pubkey:owner,created_at:1234,tags:[],content:"private"};
+    const rumor = {...wire,id:getEventHash(wire)} as Rumor;
+    await manager.roster(ownerKey,[owner,phone,tablet]);
+    expect(await manager.sendToOwnDevice(phone,rumor)).toBe(false);
+    expect(await manager.queued(phone)).toEqual([]);
+    const receivers = [] as Session[];
+    for (const device of [phone,tablet]) {
+      const a = generateSecretKey(), b = generateSecretKey(), shared = generateSharedSecret();
+      receivers.push(Session.init(getPublicKey(a),b,false,shared));
+      await manager.install(owner,device,Session.init(getPublicKey(b),a,true,shared));
+    }
+    events.length = 0;
+    expect(await manager.sendToOwnDevice(phone,rumor)).toBe(true);
+    expect(events).toHaveLength(1);
+    expect(receivers[0].receiveEvent(events[0])?.id).toBe(rumor.id);
+    for (const device of [owner,stranger]) expect(await manager.sendToOwnDevice(device,rumor)).toBe(false);
+    await manager.roster(ownerKey,[owner,tablet]);
+    expect(await manager.sendToOwnDevice(phone,rumor)).toBe(false);
+    expect(events).toHaveLength(1);
   } finally { manager.close(); }
 });

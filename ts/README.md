@@ -18,6 +18,11 @@ pnpm add nostr-double-ratchet
 - `NdrRuntime`: high-level runtime that owns AppKeys, delegate/session state, and group transport
 - `Group`: sender-key group messaging helper (transport-agnostic)
 - `SharedChannel`: encrypted shared-channel primitive used by higher-level group bootstrap flows
+- `nostr-double-ratchet/device-sync`: a separate entry point that fills in what a person's own
+  devices are missing from each other. Pass it `Reconciliation` from `nostr-pubsub-reconcile`, send
+  its packets with `sendToOwnDevice`, and read
+  [the Rust twin's README](../rust/crates/nostr-double-ratchet-sync/README.md) for what an app
+  plugs in and who may get earlier history.
 
 ## Integration Modes
 

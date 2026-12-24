@@ -37,6 +37,14 @@ export abstract class NdrRuntimeMessaging extends NdrRuntimeCore {
     );
   }
 
+  /** See `SessionManager.sendToOwnDevice`. */
+  async sendToOwnDevice(device: string, rumor: Rumor, ownerPubkey?: string): Promise<boolean> {
+    return this.withSessionManager(
+      this.resolveActiveOwnerPubkey(ownerPubkey),
+      (manager) => manager.sendToOwnDevice(device, rumor),
+    );
+  }
+
   async queuedMessageDiagnostics(
     innerEventId?: string,
     ownerPubkey?: string,

@@ -1,0 +1,18 @@
+[package]
+name = "nostr-double-ratchet-sync"
+description = "Fills in what a person's own devices are missing from each other, over any private channel"
+version = "0.1.0"
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+exclude = ["tests/**", "examples/**"]
+
+[dependencies]
+nostr-pubsub-reconcile = "0.1.5"
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+sha2.workspace = true

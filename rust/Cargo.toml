@@ -4,6 +4,7 @@ members = [
     "crates/nostr-double-ratchet",
     "crates/nostr-double-ratchet-pairwise",
     "crates/nostr-double-ratchet-pairwise-codec",
+    "crates/nostr-double-ratchet-sync",
     "crates/ndr-pairwise-ffi",
 ]
 

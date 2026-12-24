@@ -835,6 +835,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "nostr-double-ratchet-sync"
+version = "0.1.0"
+dependencies = [
+ "nostr-pubsub-reconcile",
+ "rand",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "nostr-pubsub-reconcile"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1d6192f6f32954400cdbb998907cbb651a0d81730cb1486ba396c6b5fe994c46"
+dependencies = [
+ "sha2",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"

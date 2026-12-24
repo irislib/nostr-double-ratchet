@@ -111,6 +111,7 @@ jobs:
       id: rust_package
       run: |
         cargo package --locked -p nostr-double-ratchet
+        cargo package --locked -p nostr-double-ratchet-sync
         python3 - <<'PY'
         import hashlib
         import os
@@ -204,10 +205,15 @@ jobs:
         python3 ../scripts/check-interop-vectors.py
         cargo test --locked --workspace
 
+    - name: Build the Rust device for the live device sync tests
+      working-directory: rust
+      run: cargo build --locked -p nostr-double-ratchet-sync --example device-sync-stdio
+
     - name: Verify TypeScript interop consumers
       working-directory: ts
       env:
         REQUIRE_INTEROP_VECTORS: "true"
+        DEVICE_SYNC_PEER: ${{ github.workspace }}/rust/target/debug/examples/device-sync-stdio
       run: |
         pnpm vitest run tests/interop.test.ts tests/*.interop.test.ts
         python3 ../scripts/check-interop-vectors.py --verify

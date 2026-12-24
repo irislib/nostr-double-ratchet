@@ -111,6 +111,19 @@ export class SessionManager extends SessionManagerInvites {
     return this.sendGroupControlToDevice(owner, device, rumor);
   }
 
+  /**
+   * Deliver a rumor to one of this person's other devices and to no other. Nothing is kept
+   * for later: `false` means that device is not on the signed list or cannot be reached yet.
+   */
+  async sendToOwnDevice(device: string, rumor: Rumor): Promise<boolean> {
+    if (device === this.deviceId) return false;
+    const owner = this.ownerPublicKey;
+    if (!(await this.sendGroupControlToDevice(owner, device, rumor))) return false;
+    if (this.userRecords.get(owner)?.devices.get(device)?.state === "session-ready") return true;
+    await this.messageQueue.removeByTargetAndEventId(device, rumor.id);
+    return false;
+  }
+
   static createForRuntime(
     ourPublicKey: string,
     identityKey: IdentityKey,
