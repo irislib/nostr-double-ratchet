@@ -63,6 +63,7 @@ describe("pending ciphertext retries", () => {
       actor.deviceId,
       expect.objectContaining({ content: "arrived before the invite" }),
       event,
+      undefined,
     );
   });
 

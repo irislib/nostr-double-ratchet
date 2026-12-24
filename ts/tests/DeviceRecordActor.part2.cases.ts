@@ -201,6 +201,7 @@ it("promotes a decrypting inactive session and forwards its rumor before AppKeys
         devicePublicKey,
         expect.objectContaining({ content: text }),
         expect.objectContaining({ id: event.id }),
+        undefined,
       )
     })
     expect(actor.activeSession).toBe(decryptingInactiveSession)
