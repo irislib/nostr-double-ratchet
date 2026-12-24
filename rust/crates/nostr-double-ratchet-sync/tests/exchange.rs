@@ -52,6 +52,25 @@ fn a_new_device_gets_earlier_records_only_after_a_yes() {
 }
 
 #[test]
+fn a_new_device_that_first_saw_nobody_still_takes_history_from_the_older_one() {
+    let mut fresh = DeviceAccess::default();
+    fresh.follow(&[], true, 10);
+    assert!(fresh.follow(&["old".into()], true, 20));
+    assert_eq!(
+        (fresh.earlier(), fresh.accepts("old")),
+        (vec!["old"], Some(0))
+    );
+    fresh.heard("old");
+    assert!(fresh.asking().is_empty());
+    // Once it has something of its own, whoever comes next is the newcomer.
+    fresh.follow(&["old".into(), "next".into()], false, 30);
+    assert_eq!(
+        (fresh.accepts("next"), fresh.earlier()),
+        (Some(30), vec!["old"])
+    );
+}
+
+#[test]
 fn a_newcomer_cannot_put_words_into_the_past() {
     let mut old = Device::new("a", 0..10);
     old.access = DeviceAccess::default();

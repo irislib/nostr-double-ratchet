@@ -6,8 +6,6 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceAccess {
     #[serde(default)]
-    started: bool,
-    #[serde(default)]
     devices: BTreeMap<String, Known>,
 }
 
@@ -15,7 +13,7 @@ pub struct DeviceAccess {
 struct Known {
     /// When this device first saw the other one.
     since: u64,
-    /// It was there before this device was, so it is where the history comes from.
+    /// This device had nothing yet, so the other one is where the history comes from.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     earlier: bool,
     /// It has said hello, so it runs this app and can use an answer.
@@ -27,16 +25,15 @@ struct Known {
 
 impl DeviceAccess {
     /// Follows the signed device list. `others` leaves out this device; `empty` says this
-    /// device has no history of its own yet. Returns whether anything changed.
+    /// device has no history of its own yet, so a device it sees now is trusted to fill it.
+    /// Returns whether anything changed.
     pub fn follow(&mut self, others: &[String], empty: bool, now: u64) -> bool {
         let before = self.clone();
-        let joining = !self.started && empty;
-        self.started = true;
         self.devices.retain(|device, _| others.contains(device));
         for device in others {
             self.devices.entry(device.clone()).or_insert(Known {
                 since: now,
-                earlier: joining,
+                earlier: empty,
                 heard: false,
                 shared: None,
             });

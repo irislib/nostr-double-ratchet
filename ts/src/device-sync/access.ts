@@ -1,42 +1,38 @@
 interface Known {
   /** When this device first saw the other one. */
   since: number;
-  /** It was there before this device was, so it is where the history comes from. */
+  /** This device had nothing yet, so the other one is where the history comes from. */
   earlier?: true;
   /** It has said hello, so it runs this app and can use an answer. */
   heard?: true;
   shared?: boolean;
 }
-export interface DeviceAccessData { started?: boolean; devices?: Record<string, Known> }
+export interface DeviceAccessData { devices?: Record<string, Known> }
 
 /**
  * What this device lets each other device of the same person read, and what it takes
  * from them. Keep `data` with the private state: forgetting it only means asking again.
  */
 export class DeviceAccess {
-  private started: boolean;
   private devices: Map<string, Known>;
 
   constructor(data: DeviceAccessData = {}) {
-    this.started = data.started === true;
     this.devices = new Map(Object.entries(data.devices ?? {}).map(([device, known]) => [device, { ...known }]));
   }
 
   get data(): DeviceAccessData {
     return {
-      started: this.started,
       devices: Object.fromEntries([...this.devices].map(([device, known]) => [device, { ...known }])),
     };
   }
 
   /**
    * Follows the signed device list. `others` leaves out this device; `empty` says this
-   * device has no history of its own yet. Returns whether anything changed.
+   * device has no history of its own yet, so a device it sees now is trusted to fill it.
+   * Returns whether anything changed.
    */
   follow(others: readonly string[], empty: boolean, now: number): boolean {
-    const joining = !this.started && empty;
-    let changed = !this.started;
-    this.started = true;
+    let changed = false;
     for (const device of this.devices.keys()) {
       if (!others.includes(device)) {
         this.devices.delete(device);
@@ -45,7 +41,7 @@ export class DeviceAccess {
     }
     for (const device of others) {
       if (this.devices.has(device)) continue;
-      this.devices.set(device, { since: now, ...(joining && { earlier: true as const }) });
+      this.devices.set(device, { since: now, ...(empty && { earlier: true as const }) });
       changed = true;
     }
     return changed;

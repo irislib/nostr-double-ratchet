@@ -161,6 +161,17 @@ describe("device sync", () => {
     }
   });
 
+  it("still takes history from the older device after first seeing nobody", () => {
+    const fresh = new DeviceAccess();
+    fresh.follow([], true, 10);
+    expect(fresh.follow(["old"], true, 20)).toBe(true);
+    fresh.heard("old");
+    expect([fresh.earlier(), fresh.accepts("old"), fresh.asking()]).toEqual([["old"], 0, []]);
+    // Once it has something of its own, whoever comes next is the newcomer.
+    fresh.follow(["old", "next"], false, 30);
+    expect([fresh.accepts("next"), fresh.earlier()]).toEqual([30, ["old"]]);
+  });
+
   it("keeps answers across a restart and forgets a device that left", () => {
     let access = new DeviceAccess();
     expect(access.follow(["b", "c"], false, 10)).toBe(true);
