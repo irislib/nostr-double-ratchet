@@ -99,6 +99,9 @@ export class UserRecordActor implements UserRecordShape {
 
   ensureSetup(): Promise<void> {
     if (this.state === "ready") {
+      // A person can be known from the approval in their handshake alone. Their later
+      // devices, and the ones they remove, only show up on the list they publish.
+      this.ensureAppKeysSubscription()
       return Promise.all(
         this.getTargetDeviceIds().map((deviceId) =>
           this.ensureDevice(deviceId).ensureSetup().catch(() => {})

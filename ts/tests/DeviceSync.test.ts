@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { DeviceAccess, parseDeviceSyncPacket } from "../src/device-sync/index";
+import { DEVICE_SYNC_KIND, DeviceAccess, parseDeviceSyncPacket } from "../src/device-sync/index";
+import { DEFAULT_DURABLE_SESSION_KINDS } from "../src/session-manager/durableSessionEvents";
 import { Device, note, range } from "./DeviceSync.support";
 
 /** Passes packets between two devices until both are quiet. */
@@ -190,4 +191,11 @@ describe("device sync", () => {
     access.follow(["b", "c"], false, 40);
     expect(access.grants("b")).toBe(40);
   });
+});
+
+it("travels under a kind that nothing else uses", () => {
+  // Kinds that apps handle durably are journaled until somebody confirms them, and Iris
+  // Chat syncs mutes, pins and contacts with 10449 to 10463.
+  expect(DEFAULT_DURABLE_SESSION_KINDS as readonly number[]).not.toContain(DEVICE_SYNC_KIND);
+  expect(DEVICE_SYNC_KIND < 10440 || DEVICE_SYNC_KIND > 10463).toBe(true);
 });

@@ -2,7 +2,7 @@
  * Inner kind for apps that carry packets in double-ratchet messages. Clients that do
  * not know it ignore it, so a packet never shows up as something a person wrote.
  */
-export const DEVICE_SYNC_KIND = 10449;
+export const DEVICE_SYNC_KIND = 10470;
 export const MAX_IDS = 32;
 const MAX_SCOPES = 16;
 

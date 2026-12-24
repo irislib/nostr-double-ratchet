@@ -3,7 +3,7 @@ use serde_json::Value;
 
 /// Inner kind for apps that carry packets in double-ratchet messages. Clients that
 /// do not know it ignore it, so a packet never shows up as something a person wrote.
-pub const DEVICE_SYNC_KIND: u32 = 10449;
+pub const DEVICE_SYNC_KIND: u32 = 10470;
 
 pub(crate) const MAX_IDS: usize = 32;
 const MAX_SCOPES: usize = 16;

@@ -114,7 +114,7 @@ it("reaches one own device only and keeps nothing for a device it cannot reach",
   },owner,invites,new InMemoryStorageAdapter());
   try {
     await manager.init();
-    const wire = {kind:10449,pubkey:owner,created_at:1234,tags:[],content:"private"};
+    const wire = {kind:10470,pubkey:owner,created_at:1234,tags:[],content:"private"};
     const rumor = {...wire,id:getEventHash(wire)} as Rumor;
     await manager.roster(ownerKey,[owner,phone,tablet]);
     expect(await manager.sendToOwnDevice(phone,rumor)).toBe(false);

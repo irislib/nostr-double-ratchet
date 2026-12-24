@@ -99,6 +99,6 @@ assert.equal(PAIRWISE_GROUP_DELIVERY_VERSION, 1);
 assert.equal(PRIVATE_GROUP_DELIVERY_KIND, 21113);
 
 const { DeviceAccess, DeviceSync, DEVICE_SYNC_KIND } = await import("nostr-double-ratchet/device-sync");
-assert.equal(DEVICE_SYNC_KIND, 10449);
+assert.equal(DEVICE_SYNC_KIND, 10470);
 assert.equal(typeof DeviceSync, "function");
 assert.deepEqual(new DeviceAccess().asking(), []);

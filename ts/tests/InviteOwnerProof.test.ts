@@ -125,3 +125,23 @@ it.each(['forged', 'wrong-owner', 'wrong-device', 'future', 'revoked', 'conflict
     } finally { receiver.close() }
   }
 )
+
+it('follows the device list of somebody who made first contact', async () => {
+  const { owner, ownerSecret, device, deviceSecret, invite, receiver, proof } = fixture()
+  await receiver.init()
+  try {
+    const { event } = await invite.accept(device, deviceSecret, owner, proof)
+    await receiver.receiveHandshake(event)
+    receiver.drainEvents()
+    // Answering is what makes this person worth following; a stranger alone costs nothing.
+    await receiver.setupUser(owner)
+    await receiver.setupUser(owner)
+    const lists = receiver.drainEvents().filter(e => e.type === 'subscribe' && e.filter.kinds?.includes(proof.kind))
+    expect(lists).toHaveLength(1)
+    expect(lists[0].type === 'subscribe' && lists[0].filter.authors).toEqual([owner])
+    const laptop = getPublicKey(generateSecretKey())
+    await receiver.receiveProof(finalizeEvent(new AppKeys([device, laptop].map(identityPubkey => ({ identityPubkey, createdAt: 10 })))
+      .getEvent({ ownerPubkey: owner, createdAt: 20 }), ownerSecret))
+    expect([...receiver.getUserRecords().get(owner)!.devices.keys()].sort()).toEqual([device, laptop].sort())
+  } finally { receiver.close() }
+})
